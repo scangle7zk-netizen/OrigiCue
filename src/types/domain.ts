@@ -25,6 +25,8 @@ export type StyleBias =
 
 export type ThemeMode = "light" | "dark" | "system";
 
+export type UiMode = "standard" | "minimal";
+
 export type ProviderKind =
   | "mock"
   | "openai_compatible"
@@ -233,6 +235,11 @@ export interface AppSettings {
   defaultOrganizeProviderId: string;
   defaultOrganizeModel: string;
   dropzoneEnabled: boolean;
+  uiMode: UiMode;
+  autoCheckUpdates: boolean;
+  updateEndpointUrl: string | null;
+  skippedUpdateVersion: string | null;
+  lastUpdateCheckAt: string | null;
   updatedAt: string;
 }
 
@@ -254,6 +261,10 @@ export interface UpdateSettingsPayload {
   defaultOrganizeProviderId?: string;
   defaultOrganizeModel?: string;
   dropzoneEnabled?: boolean;
+  uiMode?: UiMode;
+  autoCheckUpdates?: boolean;
+  updateEndpointUrl?: string | null;
+  skippedUpdateVersion?: string | null;
 }
 
 // --- Media & FFmpeg Domain ---
@@ -852,4 +863,39 @@ export interface ClipboardOrganizeParsePayload {
   rawText?: string;
   providerId?: string;
   overwriteTitle?: boolean;
+}
+
+// --- In-App Updater Domain (Online `latest.json` + Offline `.zip`, Ed25519 Signed) ---
+
+export type UpdateSourceKind = "online" | "offline_zip";
+
+export type UpdateProgressStage =
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "installing"
+  | "cancelled"
+  | "failed";
+
+export interface UpdateCheckResult {
+  available: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  pubDate: string | null;
+  notes: string | null;
+  source: UpdateSourceKind;
+  downloadSizeBytes: number | null;
+  skipped: boolean;
+  checkedAt: string;
+  endpointUsed: string;
+  message: string;
+}
+
+export interface UpdateReadyInfo {
+  version: string;
+  notes: string | null;
+  pubDate: string | null;
+  source: UpdateSourceKind;
+  downloadedBytes: number;
 }

@@ -55,9 +55,13 @@ import type {
   SaveReverseToKnowledgePayload,
   SaveReverseToProjectPayload,
   ThemeMode,
+  UiMode,
+  UpdateCheckResult,
   UpdateKnowledgeItemPayload,
+  UpdateProgressStage,
   UpdateProjectPayload,
   UpdatePromptPayload,
+  UpdateReadyInfo,
   UpdateSettingsPayload,
   UpsertKnowledgeCategoryPayload,
   UpsertProviderPayload,
@@ -83,6 +87,9 @@ export type ErrorCode =
   | "PROVIDER_RESPONSE_INVALID"
   | "CLIPBOARD_ERROR"
   | "LINK_FETCH_FAILED"
+  | "UPDATE_ERROR"
+  | "UPDATE_SIGNATURE_INVALID"
+  | "UPDATE_PACKAGE_INVALID"
   | "FEATURE_DISABLED"
   | "CANCELLED"
   | "INTERNAL_ERROR";
@@ -190,6 +197,14 @@ export const IPC_COMMANDS = {
   UNDO_KNOWLEDGE_ORGANIZE: "undo_knowledge_organize",
   PREPARE_CLIPBOARD_ORGANIZE_PACKAGE: "prepare_clipboard_organize_package",
   PARSE_CLIPBOARD_ORGANIZE_RESPONSE: "parse_clipboard_organize_response",
+
+  // In-App Updater (Online + Offline Signed Package)
+  CHECK_FOR_UPDATES: "check_for_updates",
+  PREPARE_OFFLINE_UPDATE_PACKAGE: "prepare_offline_update_package",
+  DOWNLOAD_UPDATE: "download_update",
+  INSTALL_DOWNLOADED_UPDATE: "install_downloaded_update",
+  CANCEL_UPDATE_DOWNLOAD: "cancel_update_download",
+  SKIP_UPDATE_VERSION: "skip_update_version",
 } as const;
 
 export type IpcCommandName = (typeof IPC_COMMANDS)[keyof typeof IPC_COMMANDS];
@@ -205,6 +220,7 @@ export const IPC_EVENTS = {
   ORGANIZE_PROGRESS: "origicue://organize-progress",
   KNOWLEDGE_CHANGED: "origicue://knowledge-changed",
   DROPZONE_CAPTURED: "origicue://dropzone-captured",
+  UPDATE_PROGRESS: "origicue://update-progress",
 } as const;
 
 export type IpcEventName = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS];
@@ -265,6 +281,7 @@ export interface SettingsChangedEvent {
   globalShortcut: string;
   minimizeToTrayOnClose: boolean;
   dropzoneEnabled: boolean;
+  uiMode?: UiMode;
 }
 
 export type OrganizeProgressStage =
@@ -307,6 +324,15 @@ export interface DropzoneCapturedEvent {
   title: string;
 }
 
+export interface UpdateProgressEvent {
+  requestId: string;
+  stage: UpdateProgressStage;
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  message: string;
+}
+
 export interface IpcEventMap {
   [IPC_EVENTS.MEDIA_PROGRESS]: MediaProgressEvent;
   [IPC_EVENTS.REVERSE_PROGRESS]: ReverseProgressEvent;
@@ -316,6 +342,7 @@ export interface IpcEventMap {
   [IPC_EVENTS.ORGANIZE_PROGRESS]: OrganizeProgressEvent;
   [IPC_EVENTS.KNOWLEDGE_CHANGED]: KnowledgeChangedEvent;
   [IPC_EVENTS.DROPZONE_CAPTURED]: DropzoneCapturedEvent;
+  [IPC_EVENTS.UPDATE_PROGRESS]: UpdateProgressEvent;
 }
 
 // --- Typed Command Args & Return Map ---
@@ -593,6 +620,32 @@ export interface IpcCommandMap {
   [IPC_COMMANDS.PARSE_CLIPBOARD_ORGANIZE_RESPONSE]: {
     args: { payload: ClipboardOrganizeParsePayload };
     result: OrganizeItemOutcome;
+  };
+
+  // In-App Updater
+  [IPC_COMMANDS.CHECK_FOR_UPDATES]: {
+    args: { endpointOverride?: string; includeSkipped?: boolean };
+    result: UpdateCheckResult;
+  };
+  [IPC_COMMANDS.PREPARE_OFFLINE_UPDATE_PACKAGE]: {
+    args: { zipPath: string };
+    result: UpdateCheckResult;
+  };
+  [IPC_COMMANDS.DOWNLOAD_UPDATE]: {
+    args: { requestId?: string };
+    result: UpdateReadyInfo;
+  };
+  [IPC_COMMANDS.INSTALL_DOWNLOADED_UPDATE]: {
+    args: undefined;
+    result: void;
+  };
+  [IPC_COMMANDS.CANCEL_UPDATE_DOWNLOAD]: {
+    args: { requestId?: string };
+    result: boolean;
+  };
+  [IPC_COMMANDS.SKIP_UPDATE_VERSION]: {
+    args: { version?: string | null };
+    result: AppSettings;
   };
 }
 

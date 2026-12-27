@@ -1,0 +1,112 @@
+# OrigiCue Desktop — Manual Windows Release & Signed Updater Workflow
+#
+# This workflow is intentionally MANUAL-ONLY (`workflow_dispatch`) and will NOT run automatically
+# on push or tag until you explicitly trigger it in GitHub Actions.
+#
+# Required GitHub Repository Secrets (Settings -> Secrets and variables -> Actions):
+#   1. TAURI_SIGNING_PRIVATE_KEY
+#      Paste the full contents of `%USERPROFILE%\.tauri\origicue.key` (NEVER commit the key file).
+#   2. TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#      Set if your signing key was generated with a passphrase (leave empty string if no passphrase).
+
+name: Release Windows Signed Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "中文更新说明（写入 latest.json 与 GitHub Release）"
+        required: true
+        default: "常规功能优化与问题修复。"
+      draft:
+        description: "是否先创建为草稿（Draft Release）"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend checks & tests
+        run: |
+          pnpm run typecheck
+          pnpm run lint
+          pnpm run test
+
+      - name: Run Rust checks & tests
+        working-directory: src-tauri
+        run: |
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build signed NSIS installer & generate update package
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          $notes = $env:RELEASE_NOTES
+          $endpointBase = "https://github.com/${{ github.repository }}/releases/latest/download"
+          node scripts/build-update.mjs --notes "$notes" --endpoint-base "$endpointBase"
+
+      - name: Read app version
+        id: version
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw -Encoding UTF8 package.json | ConvertFrom-Json
+          echo "version=$($pkg.version)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload updater artifacts to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: origicue-update-v${{ steps.version.outputs.version }}-windows-x64
+          path: |
+            release-updates/latest.json
+            release-updates/*-setup.exe
+            release-updates/*-setup.exe.sig
+            release-updates/origicue-update-*-windows-x64.zip
+
+      - name: Create GitHub Release with signed updater assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: OrigiCue v${{ steps.version.outputs.version }}
+          body: ${{ inputs.release_notes }}
+          draft: ${{ inputs.draft }}
+          files: |
+            release-updates/latest.json
+            release-updates/*-setup.exe
+            release-updates/*-setup.exe.sig
+            release-updates/origicue-update-*-windows-x64.zip

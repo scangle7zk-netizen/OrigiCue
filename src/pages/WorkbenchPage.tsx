@@ -451,6 +451,8 @@ export function WorkbenchPage() {
 
   const isClipboardBridge = selectedProvider?.kind === "clipboard_bridge";
   const isBusy = analyzing || refining;
+  const isMinimal = settings.uiMode === "minimal";
+  const [showMinimalNotes, setShowMinimalNotes] = React.useState(false);
 
   return (
     <div className="space-y-6" data-testid="workbench-page">
@@ -459,15 +461,17 @@ export function WorkbenchPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              提示词反推工作台
+              {isMinimal ? "提示词反推" : "提示词反推工作台"}
             </h1>
             <Badge variant="secondary" className="text-[11px]">
-              本地优先
+              {isMinimal ? "极简版" : "本地优先"}
             </Badge>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            导入图片或视频素材，自动拆解中英双语提示词、视觉标签与平台预设，并支持会话精修与版本化归档。
-          </p>
+          {!isMinimal && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              导入图片或视频素材，自动拆解中英双语提示词、视觉标签与平台预设，并支持会话精修与版本化归档。
+            </p>
+          )}
         </div>
       </div>
 
@@ -529,22 +533,32 @@ export function WorkbenchPage() {
                 onStyleBiasChange={setStyleBias}
               />
 
-              {/* Additional Focus Notes */}
-              <div className="space-y-1.5">
-                <Label htmlFor="reverse-notes-input" className="text-xs">
-                  补充分析重点（可选）
-                </Label>
-                <Textarea
-                  id="reverse-notes-input"
-                  data-testid="reverse-notes-input"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  disabled={isBusy}
-                  rows={2}
-                  placeholder="例如：重点还原人物光影和 35mm 镜头压缩感，忽略背景水印..."
-                  className="text-xs"
-                />
-              </div>
+              {/* Additional Focus Notes (collapsed behind toggle in Minimal Mode) */}
+              {!isMinimal || showMinimalNotes ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="reverse-notes-input" className="text-xs">
+                    补充分析重点（可选）
+                  </Label>
+                  <Textarea
+                    id="reverse-notes-input"
+                    data-testid="reverse-notes-input"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    disabled={isBusy}
+                    rows={2}
+                    placeholder="例如：重点还原人物光影和 35mm 镜头压缩感，忽略背景水印..."
+                    className="text-xs"
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowMinimalNotes(true)}
+                  className="text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  + 添加补充分析重点（可选）
+                </button>
+              )}
 
               {/* Action Bar for non-clipboard providers */}
               {!isClipboardBridge && (
@@ -667,6 +681,7 @@ export function WorkbenchPage() {
             result={activeResult}
             analyzing={analyzing}
             refining={refining}
+            minimal={isMinimal}
             history={history}
             activeHistoryId={activeHistoryId}
             onSelectHistory={setActiveHistoryId}

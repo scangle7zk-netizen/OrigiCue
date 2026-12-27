@@ -16,7 +16,7 @@ use crate::error::AppResult;
 use crate::models::{
     KnowledgeCaptureSource, KnowledgeItemKind, KnowledgeItemStatus, MediaKind, ProjectCategory,
     ProjectLicense, ProjectVisibility, PromptModality, PromptSourceType, ProviderKind, StyleBias,
-    ThemeMode,
+    ThemeMode, UiMode,
 };
 
 pub use knowledge_repo::{
@@ -40,10 +40,12 @@ pub use prompts_repo::{
 };
 pub use settings_repo::{
     delete_provider_record, get_app_settings, get_provider_record, list_provider_records,
-    provider_exists, save_app_settings, touch_provider_updated_at, upsert_provider_record,
+    normalize_optional_semver, provider_exists, record_last_update_check_at, save_app_settings,
+    set_skipped_update_version, touch_provider_updated_at, upsert_provider_record,
+    validate_settings_update_endpoint_url,
 };
 
-/// Initializes SQLite pragmas, runs versioned migrations (v1 -> v2), and seeds default
+/// Initializes SQLite pragmas, runs versioned migrations (v1 -> v5), and seeds default
 /// `app_settings`, 6 built-in providers, 7 starter knowledge categories, and starter projects.
 pub fn init_database(conn: &Connection) -> AppResult<()> {
     migrations::run_migrations(conn)?;
@@ -230,6 +232,20 @@ pub(crate) fn parse_theme_mode(raw: &str) -> ThemeMode {
         "light" => ThemeMode::Light,
         "dark" => ThemeMode::Dark,
         _ => ThemeMode::System,
+    }
+}
+
+pub(crate) fn ui_mode_to_str(val: UiMode) -> &'static str {
+    match val {
+        UiMode::Standard => "standard",
+        UiMode::Minimal => "minimal",
+    }
+}
+
+pub(crate) fn parse_ui_mode(raw: &str) -> UiMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "minimal" => UiMode::Minimal,
+        _ => UiMode::Standard,
     }
 }
 

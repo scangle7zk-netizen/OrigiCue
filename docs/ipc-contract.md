@@ -59,6 +59,9 @@
 | `PROVIDER_RESPONSE_INVALID` | 模型返回内容无法解析为标准结构化 JSON，请重试。 | `true` | 非法 JSON、缺少必填字段、响应为空 |
 | `CLIPBOARD_ERROR` | 系统剪贴板读取或写入失败，请重试。 | `false` | 剪贴板为空、非图片、权限冲突 |
 | `LINK_FETCH_FAILED` | 链接元信息抓取失败，请检查网址是否可访问或稍后重试。 | `true` | 目标 URL 不可达、超限、SSRF 拦截或解析失败 |
+| `UPDATE_ERROR` | 检查或执行应用更新失败，请检查网络连接或稍后重试。 | `true` | 更新源网络失败、安装过程异常 |
+| `UPDATE_SIGNATURE_INVALID` | 更新包数字签名校验失败，已中止安装以保护您的系统安全。 | `false` | Ed25519 / Minisign 验签不通过、文件被篡改或缺少签名 |
+| `UPDATE_PACKAGE_INVALID` | 更新包格式无效、损坏或版本不满足升级条件，请重新获取官方更新包。 | `false` | 离线 `.zip` 损坏、Zip Slip 路径穿越、缺 `latest.json` 或版本号不大于当前版本 |
 | `FEATURE_DISABLED` | 该实验性功能默认关闭，请在设置中确认合规说明后手动启用。 | `false` | 未启用 `enableExperimentalCliBridge` 时调用 `cli_bridge` |
 | `CANCELLED` | 任务已取消。 | `false` | 用户主动调用 `cancel_reverse_analysis` |
 | `INTERNAL_ERROR` | 应用发生内部异常，请查看脱敏日志或重试。 | `false` | 其他未归类内部错误 |
@@ -67,7 +70,7 @@
 
 ---
 
-## 3. 全量 Tauri Command 清单（66 个：既有 39 个兼容 + 知识库 V1 新增 27 个）
+## 3. 全量 Tauri Command 清单（72 个：既有 66 个兼容 + 应用内签名更新新增 6 个）
 
 ### 3.1 桌面与系统（`commands/desktop.rs` — Owner: `rust-core`，共 9 个）
 
@@ -135,6 +138,11 @@
   "defaultOrganizeProviderId": "builtin-mock",
   "defaultOrganizeModel": "mock-v1",
   "dropzoneEnabled": false,
+  "uiMode": "standard",
+  "autoCheckUpdates": true,
+  "updateEndpointUrl": null,
+  "skippedUpdateVersion": null,
+  "lastUpdateCheckAt": null,
   "updatedAt": "2026-12-26T16:48:00Z"
 }
 ```
@@ -320,9 +328,22 @@
 | `prepare_clipboard_organize_package` | `{ payload: ClipboardOrganizePreparePayload }` | `ClipboardOrganizePackage` | 组装人工剪贴板整理指令（含现有分类列表与严格 JSON Schema）并可选写入剪贴板 |
 | `parse_clipboard_organize_response` | `{ payload: ClipboardOrganizeParsePayload }` | `OrganizeItemOutcome` | 容错解析粘贴/剪贴板中的整理 JSON（支持可选 `overwriteTitle?: boolean`），保存快照后应用至目标条目（解析失败在 `AppError.rawOutput` 保留脱敏原文） |
 
+### 3.9 应用内签名更新（`commands/updater.rs` — Owner: `rust-providers`，新增 6 个）
+
+> 所有更新操作均在 Rust 后端强制校验内置 Ed25519 公钥签名，前端无 `updater` / `process` 任意权限。
+
+| 命令名 | 前端入参（camelCase） | 返回值 | 说明 |
+|---|---|---|---|
+| `check_for_updates` | `{ endpointOverride?: string, includeSkipped?: boolean }` | `UpdateCheckResult` | 检查在线更新源（默认 `DEFAULT_UPDATE_ENDPOINT` 或 `settings.updateEndpointUrl`），仅放行 HTTPS（或测试源），记录 `lastUpdateCheckAt`；若发现更高 SemVer 版本且未被跳过则缓存待下载会话 |
+| `prepare_offline_update_package` | `{ zipPath: string }` | `UpdateCheckResult` | 校验并解压本地 `.zip` 更新包至 `tempfile::TempDir`（防 Zip Slip / 防超限），解析 `latest.json` 校验 SemVer 严格递增，使用内置公钥执行 Minisign/Ed25519 预验签，通过后进入待安装就绪态 |
+| `download_update` | `{ requestId?: string }` | `UpdateReadyInfo` | 下载并验签当前待下载的在线更新包（离线包已完成预验签则直接返回就绪信息），全程推送 `origicue://update-progress` 并响应 `CancelToken` |
+| `install_downloaded_update` | 无 | `void` | 对已验签且就绪的更新包执行 NSIS 被动安装并触发重启（绝不跳过验签，绝不触碰用户数据库、媒体目录与 Windows 凭据管理器） |
+| `cancel_update_download` | `{ requestId?: string }` | `boolean` | 取消进行中的更新下载并清理临时会话 |
+| `skip_update_version` | `{ version?: string \| null }` | `AppSettings` | 记录要忽略提醒的版本号（传入 `null`/空字符串则清除跳过记录），持久化至 `app_settings` |
+
 ---
 
-## 4. Tauri Event 规范（8 个）
+## 4. Tauri Event 规范（9 个）
 
 所有后端推送事件统一以 `origicue://` 为前缀：
 
@@ -336,6 +357,7 @@
 | `origicue://organize-progress` *(V1 新增)* | `EVENT_ORGANIZE_PROGRESS` | `OrganizeProgressEvent` | 单条或批量 AI 知识整理各阶段与逐条进度推送 |
 | `origicue://knowledge-changed` *(V1 新增)* | `EVENT_KNOWLEDGE_CHANGED` | `KnowledgeChangedEvent` | 知识条目/分类/标签发生增删改/整理/撤销后广播，保证 `main` / `quick` / `dropzone` 实时同步 |
 | `origicue://dropzone-captured` *(V1 新增)* | `EVENT_DROPZONE_CAPTURED` | `DropzoneCapturedEvent` | 通过悬浮投递窗成功收集一条灵感后推送（携带 `itemId`、`kind`、`title` 供动效与主窗刷新） |
+| `origicue://update-progress` *(Updater 新增)* | `EVENT_UPDATE_PROGRESS` | `UpdateProgressEvent` | 在线/离线更新检查、下载、Ed25519 验签、就绪、安装与取消进度推送 |
 
 ### Event Payload 示例
 
@@ -396,6 +418,16 @@
   "kind": "image",
   "title": "未命名截图"
 }
+
+// origicue://update-progress
+{
+  "requestId": "upd-0194f4a1",
+  "stage": "downloading",
+  "progress": 64,
+  "downloadedBytes": 2411724,
+  "totalBytes": 3768320,
+  "message": "正在下载 v0.1.1 更新包 (64%)..."
+}
 ```
 
 ---
@@ -455,6 +487,14 @@ END;
   - **`>= 3` 字符**：将搜索词内 `"` 转义为 `""` 后包成短语 `"{escaped}"`（防 FTS5 语法注入），执行 `JOIN knowledge_items_fts fts ON fts.rowid = ki.rowid WHERE knowledge_items_fts MATCH ?`；
   - **`1..=2` 字符**（`trigram` 最小 token 为 3 字符）：自动回退参数化 `LIKE '%' || ? || '%' ESCAPE '\'`（对 `%`、`_`、`\` 转义）匹配 `title` / `content` / `summary` / `COALESCE(source_url, '')` / `tags_text`。
 
+### 5.4 SQLite v5 更新设置增量迁移（供 `rust-core` 实现）
+- 在 `schema_migrations` 中新增迁移版本 `5`，以幂等 `ALTER TABLE app_settings ADD COLUMN ...` 无损新增 4 列（兼容既有全部用户数据）：
+  - `auto_check_updates INTEGER NOT NULL DEFAULT 1`
+  - `update_endpoint_url TEXT`
+  - `skipped_update_version TEXT`
+  - `last_update_check_at TEXT`
+- 并在 `db` 导出便捷辅助函数（如 `record_last_update_check_at(&Connection, timestamp: &str)`、`set_skipped_update_version(&Connection, version: Option<&str>) -> AppResult<AppSettings>`）供 `rust-providers` 的 `commands/updater.rs` 调用。
+
 ---
 
 ## 6. 目录所有权表（严格独占，零碰撞）
@@ -464,9 +504,9 @@ END;
 
 | 角色 | 独占文件路径 | 只读依赖路径 |
 |---|---|---|
-| `architect` | 根配置（`.gitignore`、`README.md`、`package.json`、`pnpm-workspace.yaml`、`tsconfig.json`、`tsconfig.node.json`、`vite.config.ts`、`tailwind.config.ts`、`postcss.config.js`、`components.json`、`index.html`）、`docs/**`、`src/types/**`、`src-tauri/Cargo.toml`、`src-tauri/build.rs`、`src-tauri/tauri.conf.json`、`src-tauri/capabilities/**`、`src-tauri/icons/**`、`src-tauri/src/main.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/error.rs`、`src-tauri/src/models.rs`、`src-tauri/src/state.rs`、`src-tauri/src/commands/mod.rs` | `D:\anti\origicue`（只读参考） |
+| `architect` | 根配置（`.gitignore`、`README.md`、`package.json`、`pnpm-workspace.yaml`、`tsconfig.json`、`tsconfig.node.json`、`vite.config.ts`、`tailwind.config.ts`、`postcss.config.js`、`components.json`、`index.html`）、`.github/workflows/release.yml`、`scripts/build-update.mjs`、`docs/**`、`src/types/**`、`src-tauri/Cargo.toml`、`src-tauri/build.rs`、`src-tauri/tauri.conf.json`、`src-tauri/capabilities/**`、`src-tauri/icons/**`、`src-tauri/src/main.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/error.rs`、`src-tauri/src/models.rs`、`src-tauri/src/state.rs`、`src-tauri/src/commands/mod.rs` | `D:\anti\origicue`（只读参考） |
 | `rust-core` | `src-tauri/src/db/**`、`src-tauri/src/storage/**`、`src-tauri/src/secrets/**`、`src-tauri/src/commands/projects.rs`、`src-tauri/src/commands/prompts.rs`、`src-tauri/src/commands/settings.rs`、`src-tauri/src/commands/desktop.rs`、`src-tauri/src/commands/knowledge.rs` | `docs/**`、`src-tauri/src/{error,models,state,lib}.rs`、`src-tauri/src/media/mod.rs` |
-| `rust-providers` | `src-tauri/src/providers/**`、`src-tauri/src/prompts/**`、`src-tauri/src/linkmeta/**`、`src-tauri/src/commands/reverse.rs`、`src-tauri/src/commands/organize.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage,secrets,media}/mod.rs` |
+| `rust-providers` | `src-tauri/src/providers/**`、`src-tauri/src/prompts/**`、`src-tauri/src/linkmeta/**`、`src-tauri/src/updater/**`、`src-tauri/src/commands/reverse.rs`、`src-tauri/src/commands/organize.rs`、`src-tauri/src/commands/updater.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage,secrets,media}/mod.rs` |
 | `rust-media` | `src-tauri/src/media/**`、`src-tauri/src/commands/media.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage}/mod.rs` |
 | `frontend` | `src/main.tsx`、`src/App.tsx`、`src/index.css`、`src/lib/**`、`src/hooks/**`、`src/stores/**`、`src/components/**`、`src/pages/**` | `docs/**`、`src/types/**` |
 | `qa` | `tests/**`、`src-tauri/tests/**`、`scripts/**`、`vitest.config.ts`、`eslint.config.js` | 全仓库只读；发现缺陷报告给对应作者，不修改业务源码 |

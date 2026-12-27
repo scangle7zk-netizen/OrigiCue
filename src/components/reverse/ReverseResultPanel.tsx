@@ -1,6 +1,8 @@
 import * as React from "react";
 import {
   BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
   Film,
   History,
   Image as ImageIcon,
@@ -64,6 +66,7 @@ export interface ReverseResultPanelProps {
   result: ReverseResult | null;
   analyzing: boolean;
   refining?: boolean;
+  minimal?: boolean;
   history: RefinementHistoryEntry[];
   activeHistoryId: string | null;
   onSelectHistory: (id: string) => void;
@@ -79,6 +82,7 @@ export function ReverseResultPanel({
   result,
   analyzing,
   refining = false,
+  minimal = false,
   history,
   activeHistoryId,
   onSelectHistory,
@@ -90,6 +94,9 @@ export function ReverseResultPanel({
   canRefine = true,
 }: ReverseResultPanelProps) {
   const [refineInput, setRefineInput] = React.useState("");
+  const [detailsExpanded, setDetailsExpanded] = React.useState(false);
+
+  const showDetailedSections = !minimal || detailsExpanded;
 
   const structuredEntries = React.useMemo(() => {
     if (!result?.structuredTags) return [];
@@ -486,8 +493,39 @@ export function ReverseResultPanel({
         </Card>
       )}
 
+      {/* Minimal Mode Collapse Toggle for Structured Tags & Platform Presets */}
+      {minimal &&
+        (structuredEntries.length > 0 ||
+          result.tags.length > 0 ||
+          presetEntries.length > 0 ||
+          Boolean(mediaSrc)) && (
+          <div className="flex justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDetailsExpanded((prev) => !prev)}
+              data-testid="minimal-expand-details-btn"
+              className="h-8 gap-1.5 text-xs text-muted-foreground"
+            >
+              {detailsExpanded ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  收起详细标签与平台预设
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  展开详细标签与平台预设
+                </>
+              )}
+            </Button>
+          </div>
+        )}
+
       {/* Structured Tags & Keywords */}
-      {(structuredEntries.length > 0 || result.tags.length > 0) && (
+      {showDetailedSections &&
+        (structuredEntries.length > 0 || result.tags.length > 0) && (
         <Card data-testid="structured-tags-card">
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
@@ -540,7 +578,7 @@ export function ReverseResultPanel({
       )}
 
       {/* Target Platform Presets */}
-      {presetEntries.length > 0 && (
+      {showDetailedSections && presetEntries.length > 0 && (
         <Card data-testid="target-presets-card">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-sm">
@@ -580,7 +618,7 @@ export function ReverseResultPanel({
       )}
 
       {/* Archived Media Preview */}
-      {mediaSrc && (
+      {showDetailedSections && mediaSrc && (
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-sm">

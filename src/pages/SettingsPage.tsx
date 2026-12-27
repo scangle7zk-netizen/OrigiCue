@@ -5,17 +5,23 @@ import {
   Cpu,
   Film,
   FolderOpen,
+  HardDriveDownload,
   KeyRound,
   Keyboard,
   Loader2,
+  Maximize2,
+  Minimize2,
   Monitor,
   Moon,
+  PackageOpen,
   Pencil,
   PlugZap,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sun,
   Trash2,
@@ -57,12 +63,14 @@ import {
   formatIpcError,
   ipc,
   pickFfmpegExecutablePath,
+  pickUpdatePackageZipPath,
 } from "@/lib/ipc";
 import { getProviderCapabilityBadges } from "@/lib/models";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
 import {
   DEFAULT_GLOBAL_SHORTCUT,
+  DEFAULT_UPDATE_ENDPOINT,
   MAX_VIDEO_DURATION_SEC,
   MAX_VIDEO_SIZE_MB,
   PROVIDER_KIND_LABELS,
@@ -71,6 +79,7 @@ import {
   type ProviderTestResult,
   type StyleBias,
   type ThemeMode,
+  type UiMode,
 } from "@/types";
 
 export function SettingsPage() {
@@ -79,10 +88,18 @@ export function SettingsPage() {
     settings,
     providers,
     ffmpegStatus,
+    updateCheckResult,
+    setUpdateDialogOpen,
+    checkingUpdate,
+    updateError,
+    checkForUpdates,
+    prepareOfflineUpdate,
+    skipUpdateVersion,
     refreshProviders,
     refreshFfmpeg,
     updateSettings,
     setThemeLocal,
+    setUiModeLocal,
   } = useAppStore();
   const { toast } = useToast();
 
@@ -142,6 +159,16 @@ export function SettingsPage() {
   const [savingDesktop, setSavingDesktop] = React.useState(false);
   const [cliConfirmOpen, setCliConfirmOpen] = React.useState(false);
 
+  // In-app updater settings draft
+  const [updateEndpointDraft, setUpdateEndpointDraft] = React.useState(
+    settings.updateEndpointUrl ?? ""
+  );
+  const [savingUpdateEndpoint, setSavingUpdateEndpoint] = React.useState(false);
+  const [endpointValidationError, setEndpointValidationError] = React.useState<
+    string | null
+  >(null);
+  const [clearingSkipped, setClearingSkipped] = React.useState(false);
+
   React.useEffect(() => {
     setImageProviderId(settings.imageProviderId);
     setImageModel(settings.imageModel);
@@ -155,6 +182,7 @@ export function SettingsPage() {
     setVideoKeyframeCount(String(settings.videoKeyframeCount));
     setFfmpegCustomPath(settings.ffmpegCustomPath ?? "");
     setGlobalShortcut(settings.globalShortcut);
+    setUpdateEndpointDraft(settings.updateEndpointUrl ?? "");
   }, [settings]);
 
   const handleSaveApiKey = async (providerId: string) => {
@@ -414,6 +442,23 @@ export function SettingsPage() {
     }
   };
 
+  const handleUiModeSelect = async (uiMode: UiMode) => {
+    setUiModeLocal(uiMode);
+    try {
+      await updateSettings({ uiMode });
+      toast({
+        title: uiMode === "minimal" ? "已切换至极简版" : "已切换至完整版",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "更新界面模式失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    }
+  };
+
   const handleSaveDesktopSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = globalShortcut.trim();
@@ -511,6 +556,163 @@ export function SettingsPage() {
     }
   };
 
+  const validateEndpointUrl = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/[\s\r\n\t]/.test(trimmed)) {
+      return "更新源地址不能包含空白或控制字符。";
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.username || parsed.password) {
+        return "更新源地址不允许包含内嵌账号或密码。";
+      }
+      const isHttps = parsed.protocol === "https:";
+      const isLocalDebugHttp =
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+      if (!isHttps && !isLocalDebugHttp) {
+        return "自定义更新源仅支持 https:// 地址（本地测试仅限 http://127.0.0.1 或 http://localhost）。";
+      }
+      return null;
+    } catch {
+      return "请输入合法的 URL（例如 https://example.com/latest.json）。";
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    try {
+      const res = await checkForUpdates({
+        includeSkipped: true,
+        silent: false,
+      });
+      if (!res) return;
+      if (res.available) {
+        setUpdateDialogOpen(true);
+        toast({
+          title: `发现新版本 v${res.latestVersion ?? ""}`,
+          description: res.message,
+          variant: "success",
+        });
+      } else {
+        toast({
+          title: "当前已是最新版本",
+          description: res.message,
+          variant: "default",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "检查更新失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    }
+  };
+
+  const handleOfflineZipUpdate = async () => {
+    const zipPath = await pickUpdatePackageZipPath();
+    if (!zipPath) return;
+    try {
+      const res = await prepareOfflineUpdate(zipPath);
+      if (res.available) {
+        toast({
+          title: `离线更新包已就绪（v${res.latestVersion ?? ""}）`,
+          variant: "success",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "离线更新包校验失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    }
+  };
+
+  const handleToggleAutoCheckUpdates = async (checked: boolean) => {
+    try {
+      await updateSettings({ autoCheckUpdates: checked });
+      toast({
+        title: checked ? "已开启启动时自动检查更新" : "已关闭启动时自动检查更新",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "保存更新偏好失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    }
+  };
+
+  const handleSaveUpdateEndpoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validationErr = validateEndpointUrl(updateEndpointDraft);
+    setEndpointValidationError(validationErr);
+    if (validationErr) return;
+
+    setSavingUpdateEndpoint(true);
+    try {
+      const trimmed = updateEndpointDraft.trim();
+      await updateSettings({
+        updateEndpointUrl: trimmed.length > 0 ? trimmed : null,
+      });
+      toast({
+        title: trimmed ? "自定义更新源已保存" : "已恢复默认官方更新源",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "保存更新源失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    } finally {
+      setSavingUpdateEndpoint(false);
+    }
+  };
+
+  const handleResetUpdateEndpoint = async () => {
+    setEndpointValidationError(null);
+    setUpdateEndpointDraft("");
+    setSavingUpdateEndpoint(true);
+    try {
+      await updateSettings({ updateEndpointUrl: null });
+      toast({
+        title: "已恢复默认官方更新源",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "恢复默认更新源失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    } finally {
+      setSavingUpdateEndpoint(false);
+    }
+  };
+
+  const handleClearSkippedVersion = async () => {
+    setClearingSkipped(true);
+    try {
+      await skipUpdateVersion(null);
+      toast({
+        title: "已清除跳过版本记录",
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "清除跳过版本失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    } finally {
+      setClearingSkipped(false);
+    }
+  };
+
   const enabledProviders = React.useMemo(
     () =>
       providers.filter(
@@ -552,6 +754,13 @@ export function SettingsPage() {
           <TabsTrigger value="desktop" data-testid="settings-tab-desktop">
             <Sliders className="h-3.5 w-3.5" />
             桌面、外观与实验功能
+          </TabsTrigger>
+          <TabsTrigger value="updates" data-testid="settings-tab-updates">
+            <HardDriveDownload className="h-3.5 w-3.5" />
+            应用更新
+            {updateCheckResult?.available && !updateCheckResult.skipped && (
+              <span className="ml-1 h-1.5 w-1.5 rounded-full bg-rose-500" />
+            )}
           </TabsTrigger>
         </TabsList>
 
@@ -1211,6 +1420,67 @@ export function SettingsPage() {
 
         {/* Tab 3: Desktop, Theme & Experimental */}
         <TabsContent value="desktop" className="space-y-4">
+          {/* UI Mode: Standard vs Minimal */}
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm">界面模式（完整版 / 极简版）</CardTitle>
+                  <CardDescription className="mt-0.5 text-xs">
+                    随时在完整工作台与专注极简版之间来回切换，也可在主窗口按{" "}
+                    <kbd className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl+Shift+M
+                    </kbd>{" "}
+                    一键切换。
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  data-testid="ui-mode-standard-btn"
+                  onClick={() => void handleUiModeSelect("standard")}
+                  className={cn(
+                    "flex flex-col items-start gap-1.5 rounded-xl border p-3.5 text-left transition-all",
+                    settings.uiMode !== "minimal"
+                      ? "border-primary bg-accent/60 text-foreground shadow-sm"
+                      : "border-border/80 text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+                  )}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    完整版（标准工作台）
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    完整侧边栏、分类标签树、多维组合筛选、项目版本库与打包导出。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="ui-mode-minimal-btn"
+                  onClick={() => void handleUiModeSelect("minimal")}
+                  className={cn(
+                    "flex flex-col items-start gap-1.5 rounded-xl border p-3.5 text-left transition-all",
+                    settings.uiMode === "minimal"
+                      ? "border-primary bg-accent/60 text-foreground shadow-sm"
+                      : "border-border/80 text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
+                  )}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    极简版（专注速记与反推）
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    隐藏侧边栏与复杂筛选项，单栏聚焦灵感速记与提示词反推，随时一键切回完整版。
+                  </p>
+                </button>
+              </div>
+            </CardContent>
+          </Card>
+
           {/* Theme */}
           <Card>
             <CardHeader className="pb-3">
@@ -1437,6 +1707,272 @@ export function SettingsPage() {
                   }
                 />
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 4: Application Updates (Online + Offline Signed Package) */}
+        <TabsContent value="updates" className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    应用版本与安全更新
+                  </CardTitle>
+                  <CardDescription className="mt-1 text-xs">
+                    在线更新与离线更新包均强制通过内置 Ed25519
+                    公钥验签，升级过程自动保留全部本地数据库、媒体文件与系统凭据。
+                  </CardDescription>
+                </div>
+
+                <Badge
+                  variant={
+                    updateCheckResult?.available ? "accent" : "secondary"
+                  }
+                  data-testid="update-status-badge"
+                  className="font-mono text-[11px]"
+                >
+                  {updateCheckResult?.available
+                    ? `有新版本 v${updateCheckResult.latestVersion ?? ""}`
+                    : "当前版本正常"}
+                </Badge>
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              {/* Version Metadata Bar */}
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-border/80 bg-secondary/25 p-3.5 sm:grid-cols-2">
+                <div>
+                  <div className="text-[11px] text-muted-foreground">
+                    当前安装版本
+                  </div>
+                  <div
+                    data-testid="current-app-version"
+                    className="mt-0.5 font-mono text-sm font-semibold text-foreground"
+                  >
+                    v{appInfo?.appVersion ?? "0.1.0"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-muted-foreground">
+                    上次检查时间
+                  </div>
+                  <div
+                    data-testid="last-update-check-time"
+                    className="mt-0.5 text-xs font-medium text-foreground"
+                  >
+                    {settings.lastUpdateCheckAt
+                      ? formatDateTime(settings.lastUpdateCheckAt)
+                      : "尚未检查"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdates()}
+                  data-testid="check-updates-btn"
+                  className="h-9 gap-1.5 text-xs"
+                >
+                  {checkingUpdate ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  检查更新
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleOfflineZipUpdate()}
+                  data-testid="offline-update-zip-btn"
+                  className="h-9 gap-1.5 text-xs"
+                >
+                  <PackageOpen className="h-3.5 w-3.5" />
+                  从本地更新包升级（.zip）
+                </Button>
+              </div>
+
+              {/* Skipped Version Info */}
+              {settings.skippedUpdateVersion && (
+                <Alert variant="default" data-testid="skipped-version-banner">
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span>
+                      已跳过版本{" "}
+                      <span className="font-mono font-semibold">
+                        v{settings.skippedUpdateVersion}
+                      </span>
+                      （启动静默检查将不再提醒该版本）
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={clearingSkipped}
+                      onClick={() => void handleClearSkippedVersion()}
+                      data-testid="clear-skipped-version-btn"
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      {clearingSkipped ? "清除中..." : "清除跳过"}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {/* Latest Check Result or Error Card */}
+              {updateError && (
+                <Alert
+                  variant="destructive"
+                  data-testid="update-check-error-alert"
+                >
+                  <XCircle />
+                  <div className="space-y-0.5">
+                    <AlertTitle className="text-xs">更新检查失败</AlertTitle>
+                    <AlertDescription className="text-[11px]">
+                      {updateError}
+                    </AlertDescription>
+                  </div>
+                </Alert>
+              )}
+
+              {updateCheckResult && !updateError && (
+                <Alert
+                  variant={updateCheckResult.available ? "accent" : "success"}
+                  data-testid="update-check-result-card"
+                >
+                  {updateCheckResult.available ? (
+                    <HardDriveDownload />
+                  ) : (
+                    <CheckCircle2 />
+                  )}
+                  <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <AlertTitle className="text-xs">
+                        {updateCheckResult.available
+                          ? `发现可安装版本 v${updateCheckResult.latestVersion ?? ""}`
+                          : "当前已是最新版本"}
+                      </AlertTitle>
+                      <AlertDescription className="text-[11px]">
+                        {updateCheckResult.message}
+                      </AlertDescription>
+                    </div>
+                    {updateCheckResult.available && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setUpdateDialogOpen(true)}
+                        data-testid="open-update-dialog-btn"
+                        className="h-7 shrink-0 text-xs"
+                      >
+                        查看并更新
+                      </Button>
+                    )}
+                  </div>
+                </Alert>
+              )}
+
+              <Separator />
+
+              {/* Auto-check on Startup Switch */}
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border/80 bg-secondary/20 p-3.5">
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="auto-check-updates-switch"
+                    className="text-xs font-semibold"
+                  >
+                    启动时自动检查更新
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    启动约 3 秒后在后台静默检查，失败不报错，有新版本时仅显示低调角标，不打断工作流。
+                  </p>
+                </div>
+                <Switch
+                  id="auto-check-updates-switch"
+                  data-testid="auto-check-updates-switch"
+                  checked={settings.autoCheckUpdates}
+                  onCheckedChange={(checked) =>
+                    void handleToggleAutoCheckUpdates(checked)
+                  }
+                />
+              </div>
+
+              {/* Custom Update Endpoint Form */}
+              <form
+                onSubmit={(e) => void handleSaveUpdateEndpoint(e)}
+                className="space-y-2"
+              >
+                <Label htmlFor="update-endpoint-input" className="text-xs">
+                  自定义更新源 URL（可选，留空使用官方默认源）
+                </Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    id="update-endpoint-input"
+                    data-testid="update-endpoint-input"
+                    value={updateEndpointDraft}
+                    onChange={(e) => {
+                      setUpdateEndpointDraft(e.target.value);
+                      if (endpointValidationError) {
+                        setEndpointValidationError(
+                          validateEndpointUrl(e.target.value)
+                        );
+                      }
+                    }}
+                    placeholder={DEFAULT_UPDATE_ENDPOINT}
+                    className="h-9 flex-1 font-mono text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={savingUpdateEndpoint}
+                    data-testid="save-update-endpoint-btn"
+                    className="h-9 gap-1.5 text-xs"
+                  >
+                    {savingUpdateEndpoint ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    保存更新源
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingUpdateEndpoint}
+                    onClick={() => void handleResetUpdateEndpoint()}
+                    data-testid="reset-update-endpoint-btn"
+                    className="h-9 gap-1 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    恢复默认
+                  </Button>
+                </div>
+                {endpointValidationError ? (
+                  <p
+                    data-testid="update-endpoint-error"
+                    className="text-[11px] text-destructive"
+                  >
+                    {endpointValidationError}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    仅支持 <code className="font-mono">https://</code>{" "}
+                    更新源（本地调试允许{" "}
+                    <code className="font-mono">http://127.0.0.1</code> 或{" "}
+                    <code className="font-mono">http://localhost</code>
+                    ）；无论使用何种镜像源，安装前均会强制校验内置 Ed25519 签名。
+                  </p>
+                )}
+              </form>
             </CardContent>
           </Card>
         </TabsContent>

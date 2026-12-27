@@ -14,6 +14,7 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
     pickMediaFilePath: vi.fn().mockResolvedValue(null),
     pickFfmpegExecutablePath: vi.fn().mockResolvedValue(null),
     pickExportSavePath: vi.fn().mockResolvedValue(null),
+    pickUpdatePackageZipPath: vi.fn().mockResolvedValue(null),
     ipc: {
       getAppInfo: vi.fn(),
       showWindow: vi.fn(),
@@ -81,6 +82,12 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
       undoKnowledgeOrganize: vi.fn(),
       prepareClipboardOrganizePackage: vi.fn(),
       parseClipboardOrganizeResponse: vi.fn(),
+      checkForUpdates: vi.fn(),
+      prepareOfflineUpdatePackage: vi.fn(),
+      downloadUpdate: vi.fn(),
+      installDownloadedUpdate: vi.fn(),
+      cancelUpdateDownload: vi.fn(),
+      skipUpdateVersion: vi.fn(),
     },
   };
 });

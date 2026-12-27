@@ -6,12 +6,14 @@
 
 - **个人知识库 / 灵感箱（默认首页 `#/`）**：随时收集笔记、网页链接（自动抓标题/摘要/封面）、图片、视频、提示词与图文混排条目；支持 SQLite FTS5 全文检索、分类排序、标签重命名/合并、手动触发单条/批量 AI 整理（支持一键撤销与剪贴板桥接整理）、以及 Markdown / JSON 打包导出。
 - **多模态提示词反推（`#/reverse`）**：支持图片（JPG/PNG/WebP）与视频（MP4/MOV/WebM，≤ 200MB、≤ 180s）反推结构化中英文提示词、负向提示词、多维结构化标签与 Midjourney / Stable Diffusion / Sora / Veo 预设，支持多轮精修并一键存入项目或知识库。
+- **极简版 ↔ 完整版一键来回切换**：侧边栏左下角、极简顶部栏右上角、系统设置或主窗口快捷键 `Ctrl+Shift+M` 随时切换，偏好持久化落库；极简版隐藏左侧大边栏与复杂筛选，单栏聚焦「灵感速记」与「提示词反推」。
 - **三窗口 + 系统托盘 + 全局快捷键**：
   - 主窗口（`main`）：承载知识库、反推工作台、项目与提示词版本库、设置；
   - 双模式悬浮小窗（`quick`，`#/quick`）：全局快捷键默认 `Ctrl+Shift+O` 优先以「速记收集」模式唤起，可一键切至「快速反推」；
   - 悬浮投递窗（`dropzone`，`#/dropzone`，默认关闭）：160×160 极简置顶无边框投递目标，拖入文件/链接/文本直入灵感箱。
 - **多 Provider 统一抽象**：内置离线 Mock 模式（免 API Key 开箱体验）、Google Gemini（默认 `gemini-4-hydrogen`，兼容 `gemini-helium` / `gemini-4-neon` / `gemini-4-carbon`）、OpenAI-Compatible、Anthropic Claude、合法人工剪贴板桥接（`clipboard_bridge`）以及默认关闭的实验性本地 CLI 桥接骨架（`cli_bridge`）。
-- **本地资产与平滑升级**：包名保持 `com.origicue.desktop`，数据库 `origicue.db` 支持从 V1 自动无损迁移至 V2（新增知识库表与 FTS5 索引，既有项目/提示词/版本/设置零丢失）；API Key 仅存于 Windows 凭据管理器（Credential Manager）；日志与错误严格脱敏；严禁任何浏览器 Cookie/Session 抓取或网页逆向。
+- **安全应用内签名更新**：内置基于官方 `tauri-plugin-updater`（Ed25519 验签）的在线（`latest.json`）与离线（`.zip`）双模式更新，升级过程 100% 保留 `origicue.db`、`media/` 与 Windows 凭据管理器中的 API Key；详见 [docs/updater.md](./docs/updater.md)。
+- **本地资产与平滑升级**：包名保持 `com.origicue.desktop`，数据库 `origicue.db` 支持幂等版本化无损迁移（既有项目/提示词/版本/知识库/设置零丢失）；API Key 仅存于 Windows 凭据管理器（Credential Manager）；日志与错误严格脱敏；严禁任何浏览器 Cookie/Session 抓取或网页逆向。
 
 ---
 
@@ -77,6 +79,9 @@ pnpm.cmd build
 # 构建 Windows 安装包（NSIS / MSI）
 pnpm.cmd tauri:build
 
+# 一键构建带 Ed25519 签名的在线/离线更新包（产出至 release-updates/，详见 docs/updater.md）
+pnpm.cmd build:update -- --notes "本次更新说明"
+
 # Rust 后端检查与单元测试
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -90,8 +95,13 @@ cargo test --manifest-path src-tauri/Cargo.toml
 origicue-desktop/
 ├── docs/
 │   ├── requirements.md          # 需求规格、知识库 V1、非目标、安全合规红线与扩展点
-│   ├── ipc-contract.md          # 全量 66 个 Tauri Command / 8 个 Event 契约、FTS5 方案与目录所有权
+│   ├── ipc-contract.md          # 全量 72 个 Tauri Command / 9 个 Event 契约、FTS5 方案与目录所有权
+│   ├── updater.md               # 应用内 Ed25519 签名更新（在线 + 离线包）、演练与发布指南
 │   └── browser-extension.md     # 浏览器扩展未来安全接入预留设计（本阶段不启动监听端口）
+├── scripts/
+│   └── build-update.mjs         # 一键签名构建并生成 latest.json 与离线更新包 .zip
+├── .github/workflows/
+│   └── release.yml              # 手动触发（workflow_dispatch）Windows 签名发布模板
 ├── src/                         # React 18 + Vite + TypeScript + Tailwind 前端
 │   ├── types/                   # 前后端 100% 对齐的 TypeScript 契约类型与 IPC 常量
 │   ├── lib/                     # IPC 封装、变量模板、工具函数
@@ -110,9 +120,10 @@ origicue-desktop/
         ├── secrets/             # Windows Credential Manager (keyring) 封装
         ├── media/               # FFmpeg 探测、媒体导入、视频抽帧与纯 Rust 拼图
         ├── linkmeta/            # SSRF 安全防护链接元信息抓取与封面落盘
+        ├── updater/             # Ed25519 签名校验、在线 latest.json 与离线 .zip 更新引擎
         ├── prompts/             # 反推与知识库 AI 整理系统提示词与结构化 JSON 解析器
         ├── providers/           # Mock / OpenAI-Compatible / Gemini / Anthropic / Clipboard / CLI
-        └── commands/            # 按领域拆分的 66 个 Tauri Command 处理器
+        └── commands/            # 按领域拆分的 72 个 Tauri Command 处理器
 ```
 
 ## 数据存放路径

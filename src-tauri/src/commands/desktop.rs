@@ -432,6 +432,7 @@ pub fn set_dropzone_visible(
             global_shortcut: saved.global_shortcut,
             minimize_to_tray_on_close: saved.minimize_to_tray_on_close,
             dropzone_enabled: saved.dropzone_enabled,
+            ui_mode: saved.ui_mode,
         },
     );
 

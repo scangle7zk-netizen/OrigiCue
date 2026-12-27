@@ -49,12 +49,25 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1N0RGQkNERDMxNjNBOUEKUldTYU9oYlR6ZnQ5TlUwSm9rTU9rN0xzenhwcnF2TTBCU2pOSUF6R29UbHN2TnJVT2FIVUV4U1gK",
+      "endpoints": [
+        "https://github.com/scangle7zk-netizen/OrigiCue/releases/latest/download/latest.json"
+      ],
+      "dangerousInsecureTransportProtocol": true,
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

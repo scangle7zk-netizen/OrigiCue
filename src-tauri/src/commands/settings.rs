@@ -239,6 +239,27 @@ pub fn update_settings(
         next.dropzone_enabled = enable_dropzone;
     }
 
+    if let Some(ui_mode) = payload.ui_mode {
+        next.ui_mode = ui_mode;
+    }
+
+    if let Some(auto_check) = payload.auto_check_updates {
+        next.auto_check_updates = auto_check;
+    }
+
+    if let Some(ref endpoint_opt) = payload.update_endpoint_url {
+        next.update_endpoint_url = match endpoint_opt.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() => {
+                Some(db::validate_settings_update_endpoint_url(raw)?)
+            }
+            _ => None,
+        };
+    }
+
+    if let Some(ref skipped_opt) = payload.skipped_update_version {
+        next.skipped_update_version = db::normalize_optional_semver(skipped_opt.as_deref())?;
+    }
+
     let saved = state.with_db(|conn| db::save_app_settings(conn, &next))?;
     state.set_minimize_to_tray(saved.minimize_to_tray_on_close);
 
@@ -256,6 +277,7 @@ pub fn update_settings(
         global_shortcut: saved.global_shortcut.clone(),
         minimize_to_tray_on_close: saved.minimize_to_tray_on_close,
         dropzone_enabled: saved.dropzone_enabled,
+        ui_mode: saved.ui_mode,
     };
     let _ = app.emit(EVENT_SETTINGS_CHANGED, event_payload);
 

@@ -18,6 +18,8 @@ import {
   type PromptVersion,
   type ProviderConfig,
   type ReverseResult,
+  type UpdateCheckResult,
+  type UpdateReadyInfo,
 } from "@/types";
 
 const NOW = "2026-12-27T01:00:00.000Z";
@@ -56,6 +58,11 @@ export const MOCK_SETTINGS: AppSettings = {
   defaultProjectId: "proj-starter-1",
   enableExperimentalCliBridge: false,
   dropzoneEnabled: false,
+  uiMode: "standard",
+  autoCheckUpdates: true,
+  updateEndpointUrl: null,
+  skippedUpdateVersion: null,
+  lastUpdateCheckAt: null,
   updatedAt: NOW,
 };
 
@@ -531,4 +538,56 @@ export const MOCK_KNOWLEDGE_LIST_RESULT: KnowledgeListResult = {
   organizedCount: 0,
   archivedCount: 0,
   totalAll: 1,
+};
+
+// --- In-App Updater Fixtures ---
+
+export const MOCK_UPDATE_CHECK_UP_TO_DATE: UpdateCheckResult = {
+  available: false,
+  currentVersion: "0.1.0",
+  latestVersion: "0.1.0",
+  pubDate: NOW,
+  notes: null,
+  source: "online",
+  downloadSizeBytes: null,
+  skipped: false,
+  checkedAt: NOW,
+  endpointUsed: "https://releases.origicue.example.com/latest.json",
+  message: "当前 v0.1.0 已是最新版本。",
+};
+
+export const MOCK_UPDATE_CHECK_AVAILABLE: UpdateCheckResult = {
+  available: true,
+  currentVersion: "0.1.0",
+  latestVersion: "0.1.1",
+  pubDate: "2026-12-27T12:00:00.000Z",
+  notes: "## v0.1.1 更新亮点\n- 新增应用内在线/离线 Ed25519 签名更新\n- 优化知识库检索性能",
+  source: "online",
+  downloadSizeBytes: 12_582_912,
+  skipped: false,
+  checkedAt: "2026-12-27T12:05:00.000Z",
+  endpointUsed: "https://releases.origicue.example.com/latest.json",
+  message: "发现新版本 v0.1.1，支持应用内一键安全更新。",
+};
+
+export const MOCK_UPDATE_CHECK_OFFLINE_AVAILABLE: UpdateCheckResult = {
+  available: true,
+  currentVersion: "0.1.0",
+  latestVersion: "0.1.1",
+  pubDate: "2026-12-27T12:00:00.000Z",
+  notes: "离线安装包 v0.1.1：支持内网无网络环境 Ed25519 签名校验升级。",
+  source: "offline_zip",
+  downloadSizeBytes: 12_582_912,
+  skipped: false,
+  checkedAt: "2026-12-27T12:10:00.000Z",
+  endpointUsed: "offline://OrigiCue_0.1.1_offline.zip",
+  message: "离线更新包已通过安全预检，可立即执行签验与安装。",
+};
+
+export const MOCK_UPDATE_READY_INFO: UpdateReadyInfo = {
+  version: "0.1.1",
+  notes: MOCK_UPDATE_CHECK_AVAILABLE.notes,
+  pubDate: MOCK_UPDATE_CHECK_AVAILABLE.pubDate,
+  source: "online",
+  downloadedBytes: 12_582_912,
 };

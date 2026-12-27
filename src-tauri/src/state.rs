@@ -55,6 +55,7 @@ pub struct AppState {
     active_shortcut: RwLock<Option<String>>,
     quitting: AtomicBool,
     tray_quick_capture_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    pub updater_session: Arc<tokio::sync::Mutex<Option<crate::updater::ActiveUpdaterSession>>>,
 }
 
 impl AppState {
@@ -89,6 +90,7 @@ impl AppState {
             active_shortcut: RwLock::new(None),
             quitting: AtomicBool::new(false),
             tray_quick_capture_item: Mutex::new(None),
+            updater_session: Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
@@ -177,6 +179,10 @@ impl AppState {
 
     pub fn mark_quitting(&self) {
         self.quitting.store(true, Ordering::SeqCst);
+    }
+
+    pub fn reset_quitting(&self) {
+        self.quitting.store(false, Ordering::SeqCst);
     }
 
     /// Stores the tray quick-capture menu item handle so its shortcut label stays in sync.

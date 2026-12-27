@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 
+use reqwest::Url;
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use semver::Version;
 
 use crate::error::{sanitize_sensitive_text, AppError, AppResult};
 use crate::models::{
@@ -15,8 +17,8 @@ use crate::models::{
 use crate::secrets;
 
 use super::{
-    new_id, now_rfc3339, parse_provider_kind, parse_style_bias, parse_theme_mode,
-    provider_kind_to_str, style_bias_to_str, theme_mode_to_str,
+    new_id, now_rfc3339, parse_provider_kind, parse_style_bias, parse_theme_mode, parse_ui_mode,
+    provider_kind_to_str, style_bias_to_str, theme_mode_to_str, ui_mode_to_str,
 };
 
 const DEFAULT_TIMEOUT_SEC: u32 = 60;
@@ -45,6 +47,11 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                 default_organize_provider_id,
                 default_organize_model,
                 dropzone_enabled,
+                ui_mode,
+                auto_check_updates,
+                update_endpoint_url,
+                skipped_update_version,
+                last_update_check_at,
                 updated_at
              FROM app_settings
              WHERE id = 'default'",
@@ -58,6 +65,8 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                 let theme_raw: String = row.get(11)?;
                 let exp_cli: i64 = row.get(13)?;
                 let dropzone_int: i64 = row.get(16)?;
+                let ui_mode_raw: String = row.get(17)?;
+                let auto_check_int: i64 = row.get(18)?;
 
                 Ok(AppSettings {
                     image_provider_id: row.get(0)?,
@@ -77,7 +86,12 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                     default_organize_provider_id: row.get(14)?,
                     default_organize_model: row.get(15)?,
                     dropzone_enabled: dropzone_int != 0,
-                    updated_at: row.get(17)?,
+                    ui_mode: parse_ui_mode(&ui_mode_raw),
+                    auto_check_updates: auto_check_int != 0,
+                    update_endpoint_url: row.get(19)?,
+                    skipped_update_version: row.get(20)?,
+                    last_update_check_at: row.get(21)?,
+                    updated_at: row.get(22)?,
                 })
             },
         )
@@ -111,8 +125,13 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             default_organize_provider_id,
             default_organize_model,
             dropzone_enabled,
+            ui_mode,
+            auto_check_updates,
+            update_endpoint_url,
+            skipped_update_version,
+            last_update_check_at,
             updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
         ON CONFLICT(id) DO UPDATE SET
             image_provider_id = excluded.image_provider_id,
             image_model = excluded.image_model,
@@ -131,6 +150,11 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             default_organize_provider_id = excluded.default_organize_provider_id,
             default_organize_model = excluded.default_organize_model,
             dropzone_enabled = excluded.dropzone_enabled,
+            ui_mode = excluded.ui_mode,
+            auto_check_updates = excluded.auto_check_updates,
+            update_endpoint_url = excluded.update_endpoint_url,
+            skipped_update_version = excluded.skipped_update_version,
+            last_update_check_at = excluded.last_update_check_at,
             updated_at = excluded.updated_at",
         params![
             "default",
@@ -151,11 +175,110 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             updated.default_organize_provider_id,
             updated.default_organize_model,
             i64::from(updated.dropzone_enabled),
+            ui_mode_to_str(updated.ui_mode),
+            i64::from(updated.auto_check_updates),
+            updated.update_endpoint_url,
+            updated.skipped_update_version,
+            updated.last_update_check_at,
             updated.updated_at,
         ],
     )?;
 
     Ok(updated)
+}
+
+/// Validates a custom update endpoint URL:
+/// - External URLs MUST use `https://`.
+/// - Local debugging ONLY allows `http://127.0.0.1`, `http://localhost`, or `http://[::1]`.
+/// - Strictly rejects `file://`, other `http://`, embedded credentials, control chars, or oversized URLs.
+pub fn validate_settings_update_endpoint_url(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation("自定义更新源地址不能为空。"));
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::validation(
+            "更新源地址格式无效，不能包含空格、控制字符或超过长度限制。",
+        ));
+    }
+
+    let parsed = Url::parse(trimmed)
+        .map_err(|_| AppError::validation("更新源地址格式无效，请输入合法的 HTTPS 网址。"))?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::validation("更新源地址不允许包含内嵌账号或密码。"));
+    }
+
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| AppError::validation("更新源地址缺少有效主机名。"))?;
+
+    match parsed.scheme() {
+        "https" => Ok(parsed.as_str().to_string()),
+        "http" => {
+            let lower = host.to_ascii_lowercase();
+            let is_local_debug =
+                lower == "127.0.0.1" || lower == "localhost" || lower == "[::1]" || lower == "::1";
+            if is_local_debug {
+                Ok(parsed.as_str().to_string())
+            } else {
+                Err(AppError::validation(
+                    "出于安全限制，公网更新源必须使用 https:// 协议（仅本机调试允许 http://127.0.0.1 或 http://localhost）。",
+                ))
+            }
+        }
+        _ => Err(AppError::validation(
+            "更新源仅支持 https://（或本机调试用 http://127.0.0.1 / http://localhost），已拒绝不安全协议。",
+        )),
+    }
+}
+
+/// Normalizes and validates an optional skipped update SemVer string (strips optional leading `v`).
+pub fn normalize_optional_semver(raw: Option<&str>) -> AppResult<Option<String>> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    if stripped.len() > 64 || stripped.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::validation("版本号格式无效。"));
+    }
+    let parsed = Version::parse(stripped)
+        .map_err(|_| AppError::validation("版本号不符合语义化版本规范（例如 0.1.1）。"))?;
+    Ok(Some(parsed.to_string()))
+}
+
+/// Records the latest update check RFC3339 timestamp in `app_settings`.
+pub fn record_last_update_check_at(conn: &Connection, checked_at: &str) -> AppResult<()> {
+    let trimmed = checked_at.trim();
+    let ts = if trimmed.is_empty() {
+        now_rfc3339()
+    } else {
+        trimmed.to_string()
+    };
+    let now = now_rfc3339();
+    conn.execute(
+        "UPDATE app_settings SET last_update_check_at = ?1, updated_at = ?2 WHERE id = 'default'",
+        params![ts, now],
+    )?;
+    Ok(())
+}
+
+/// Persists or clears the user's skipped update version and returns the updated `AppSettings`.
+pub fn set_skipped_update_version(
+    conn: &Connection,
+    version: Option<&str>,
+) -> AppResult<AppSettings> {
+    let normalized = normalize_optional_semver(version)?;
+    let now = now_rfc3339();
+    conn.execute(
+        "UPDATE app_settings SET skipped_update_version = ?1, updated_at = ?2 WHERE id = 'default'",
+        params![normalized, now],
+    )?;
+    get_app_settings(conn)
 }
 
 fn map_provider_row(row: &Row<'_>) -> rusqlite::Result<ProviderConfig> {

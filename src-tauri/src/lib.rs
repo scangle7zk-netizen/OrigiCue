@@ -1,7 +1,7 @@
 //! OrigiCue Desktop (Tauri v2) library entrypoint.
 //! Owned by `architect`. Declares all modules, initializes sanitized tracing, AppState,
-//! SQLite v1->v2 schema, Windows tray icon, global shortcut (`Ctrl+Shift+O`), three-window
-//! lifecycle (`main` / `quick` / `dropzone`), and registers all 66 IPC commands.
+//! SQLite versioned schema, Windows tray icon, global shortcut (`Ctrl+Shift+O`), three-window
+//! lifecycle (`main` / `quick` / `dropzone`), signed in-app updater, and registers all 72 IPC commands.
 
 pub mod commands;
 pub mod db;
@@ -14,6 +14,7 @@ pub mod providers;
 pub mod secrets;
 pub mod state;
 pub mod storage;
+pub mod updater;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -124,6 +125,7 @@ pub fn toggle_dropzone_window(app: &AppHandle) -> bool {
                         global_shortcut: saved.global_shortcut,
                         minimize_to_tray_on_close: saved.minimize_to_tray_on_close,
                         dropzone_enabled: saved.dropzone_enabled,
+                        ui_mode: saved.ui_mode,
                     },
                 );
             }
@@ -251,6 +253,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -403,6 +407,13 @@ pub fn run() {
             commands::organize::undo_knowledge_organize,
             commands::organize::prepare_clipboard_organize_package,
             commands::organize::parse_clipboard_organize_response,
+            // In-App Updater (`rust-providers`)
+            commands::updater::check_for_updates,
+            commands::updater::prepare_offline_update_package,
+            commands::updater::download_update,
+            commands::updater::install_downloaded_update,
+            commands::updater::cancel_update_download,
+            commands::updater::skip_update_version,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OrigiCue Desktop application");

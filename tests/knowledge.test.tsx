@@ -13,6 +13,7 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
     pickMediaFilePath: vi.fn().mockResolvedValue(null),
     pickFfmpegExecutablePath: vi.fn().mockResolvedValue(null),
     pickExportSavePath: vi.fn().mockResolvedValue(null),
+    pickUpdatePackageZipPath: vi.fn().mockResolvedValue(null),
     ipc: {
       getAppInfo: vi.fn(),
       showWindow: vi.fn(),
@@ -80,6 +81,12 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
       undoKnowledgeOrganize: vi.fn(),
       prepareClipboardOrganizePackage: vi.fn(),
       parseClipboardOrganizeResponse: vi.fn(),
+      checkForUpdates: vi.fn(),
+      prepareOfflineUpdatePackage: vi.fn(),
+      downloadUpdate: vi.fn(),
+      installDownloadedUpdate: vi.fn(),
+      cancelUpdateDownload: vi.fn(),
+      skipUpdateVersion: vi.fn(),
     },
   };
 });
@@ -579,6 +586,49 @@ describe("Knowledge Base bug-fix regressions (uncat filter, batch delete confirm
         itemIds: [MOCK_KNOWLEDGE_ITEM_INBOX.id],
         delete: true,
       });
+    });
+  });
+});
+
+describe("Minimal Mode <-> Standard Mode bidirectional switching", () => {
+  it("switches smoothly between Standard Mode and Minimal Mode via toggle button and Settings", async () => {
+    const user = userEvent.setup();
+    vi.mocked(ipc.updateSettings).mockImplementation(async (payload) => ({
+      ...MOCK_SETTINGS,
+      ...payload,
+      uiMode: payload.uiMode ?? MOCK_SETTINGS.uiMode,
+    }));
+
+    // 1. Starts in Standard Mode with full secondary sidebar
+    renderAppAt(["/"]);
+    expect(await screen.findByTestId("knowledge-secondary-nav")).toBeInTheDocument();
+    expect(screen.queryByTestId("minimal-layout")).not.toBeInTheDocument();
+
+    // 2. One-click switch to Minimal Mode
+    await user.click(screen.getByTestId("toggle-ui-mode-btn"));
+    await waitFor(() => {
+      expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "minimal" });
+    });
+    expect(await screen.findByTestId("minimal-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("knowledge-minimal-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("knowledge-secondary-nav")).not.toBeInTheDocument();
+
+    // 3. One-click switch back to Standard Mode
+    await user.click(screen.getByTestId("toggle-ui-mode-btn"));
+    await waitFor(() => {
+      expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "standard" });
+    });
+    expect(await screen.findByTestId("knowledge-secondary-nav")).toBeInTheDocument();
+    expect(screen.queryByTestId("minimal-layout")).not.toBeInTheDocument();
+
+    // 4. SettingsPage desktop tab also exposes Standard/Minimal selectors
+    await user.click(screen.getByTestId("nav-settings"));
+    await user.click(await screen.findByTestId("settings-tab-desktop"));
+    expect(await screen.findByTestId("ui-mode-standard-btn")).toBeInTheDocument();
+    const minimalBtn = screen.getByTestId("ui-mode-minimal-btn");
+    await user.click(minimalBtn);
+    await waitFor(() => {
+      expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "minimal" });
     });
   });
 });

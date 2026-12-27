@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "build:update": "node scripts/build-update.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.6",

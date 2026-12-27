@@ -20,6 +20,8 @@ export const APP_TAGLINE = "本地优先的 AI 提示词反推与项目版本工
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_GLOBAL_SHORTCUT = "Ctrl+Shift+O";
+export const DEFAULT_UPDATE_ENDPOINT =
+  "https://github.com/scangle7zk-netizen/OrigiCue/releases/latest/download/latest.json";
 export const MAX_VIDEO_SIZE_MB = 200;
 export const MAX_VIDEO_DURATION_SEC = 180;
 export const DEFAULT_VIDEO_KEYFRAME_COUNT = 6;
@@ -219,6 +221,11 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   PROVIDER_RESPONSE_INVALID: "模型返回内容无法解析为标准结构化 JSON，请重试。",
   CLIPBOARD_ERROR: "系统剪贴板读取或写入失败，请重试。",
   LINK_FETCH_FAILED: "链接元信息抓取失败，请检查网址是否可访问或稍后重试。",
+  UPDATE_ERROR: "检查或执行应用更新失败，请检查网络连接或稍后重试。",
+  UPDATE_SIGNATURE_INVALID:
+    "更新包数字签名校验失败，已中止安装以保护您的系统安全。",
+  UPDATE_PACKAGE_INVALID:
+    "更新包格式无效、损坏或版本不满足升级条件，请重新获取官方更新包。",
   FEATURE_DISABLED: "该实验性功能默认关闭，请在设置中确认合规说明后手动启用。",
   CANCELLED: "任务已取消。",
   INTERNAL_ERROR: "应用发生内部异常，请查看脱敏日志或重试。",

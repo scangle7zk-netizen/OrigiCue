@@ -9,3 +9,4 @@ pub mod projects;
 pub mod prompts;
 pub mod reverse;
 pub mod settings;
+pub mod updater;

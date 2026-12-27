@@ -16,7 +16,7 @@ use crate::models::{
 use super::{
     project_category_to_str, project_license_to_str, project_visibility_to_str,
     prompt_modality_to_str, prompt_source_type_to_str, provider_kind_to_str, style_bias_to_str,
-    theme_mode_to_str,
+    theme_mode_to_str, ui_mode_to_str,
 };
 
 const SEED_FLAG_KEY: &str = "initial_seed_v1";
@@ -196,8 +196,13 @@ fn seed_app_settings(conn: &Connection, now: &str) -> AppResult<()> {
             default_organize_provider_id,
             default_organize_model,
             dropzone_enabled,
+            ui_mode,
+            auto_check_updates,
+            update_endpoint_url,
+            skipped_update_version,
+            last_update_check_at,
             updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         params![
             "default",
             defaults.image_provider_id,
@@ -217,6 +222,11 @@ fn seed_app_settings(conn: &Connection, now: &str) -> AppResult<()> {
             defaults.default_organize_provider_id,
             defaults.default_organize_model,
             i64::from(defaults.dropzone_enabled),
+            ui_mode_to_str(defaults.ui_mode),
+            i64::from(defaults.auto_check_updates),
+            defaults.update_endpoint_url,
+            defaults.skipped_update_version,
+            defaults.last_update_check_at,
             now,
         ],
     )?;

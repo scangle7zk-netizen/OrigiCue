@@ -49,7 +49,26 @@ fn migrations_are_idempotent_and_seed_six_providers_and_starter_projects_once() 
     let schema_ver = state
         .with_db(db::current_schema_version)
         .expect("schema version");
-    assert_eq!(schema_ver, 3);
+    assert_eq!(schema_ver, 5);
+
+    // Verify ui_mode & v5 updater defaults and persistence cleanly
+    let mut loaded_settings = state
+        .with_db(db::get_app_settings)
+        .expect("get_app_settings");
+    assert_eq!(loaded_settings.ui_mode, origicue_desktop_lib::models::UiMode::Standard);
+    assert!(loaded_settings.auto_check_updates);
+    assert_eq!(loaded_settings.update_endpoint_url, None);
+    assert_eq!(loaded_settings.skipped_update_version, None);
+    assert_eq!(loaded_settings.last_update_check_at, None);
+    loaded_settings.ui_mode = origicue_desktop_lib::models::UiMode::Minimal;
+    let saved_settings = state
+        .with_db(|conn| db::save_app_settings(conn, &loaded_settings))
+        .expect("save_app_settings with minimal mode");
+    assert_eq!(saved_settings.ui_mode, origicue_desktop_lib::models::UiMode::Minimal);
+    let reloaded_settings = state
+        .with_db(db::get_app_settings)
+        .expect("reload app_settings");
+    assert_eq!(reloaded_settings.ui_mode, origicue_desktop_lib::models::UiMode::Minimal);
 
     // Ensure provider_configs table has NO plaintext api_key column
     let columns: Vec<String> = state

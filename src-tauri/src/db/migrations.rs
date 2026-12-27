@@ -1,4 +1,4 @@
-//! Idempotent versioned SQLite schema migrations (v1 core + v2 Personal Knowledge Base & FTS5).
+//! Idempotent versioned SQLite schema migrations (v1 core -> v5 updater settings).
 //! Owned by `rust-core`.
 
 use chrono::Utc;
@@ -264,6 +264,28 @@ ALTER TABLE knowledge_items ADD COLUMN organized_at TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_items_source_domain
     ON knowledge_items(source_domain);
+",
+    },
+    Migration {
+        version: 4,
+        name: "0004_ui_mode_minimal",
+        sql: r"
+ALTER TABLE app_settings
+    ADD COLUMN ui_mode TEXT NOT NULL DEFAULT 'standard';
+",
+    },
+    Migration {
+        version: 5,
+        name: "0005_updater_settings",
+        sql: r"
+ALTER TABLE app_settings
+    ADD COLUMN auto_check_updates INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE app_settings
+    ADD COLUMN update_endpoint_url TEXT;
+ALTER TABLE app_settings
+    ADD COLUMN skipped_update_version TEXT;
+ALTER TABLE app_settings
+    ADD COLUMN last_update_check_at TEXT;
 ",
     },
 ];

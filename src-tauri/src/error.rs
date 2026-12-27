@@ -28,6 +28,9 @@ pub enum ErrorCode {
     ProviderResponseInvalid,
     ClipboardError,
     LinkFetchFailed,
+    UpdateError,
+    UpdateSignatureInvalid,
+    UpdatePackageInvalid,
     FeatureDisabled,
     Cancelled,
     InternalError,
@@ -53,6 +56,9 @@ impl ErrorCode {
             Self::ProviderResponseInvalid => "模型返回内容无法解析为标准结构化 JSON，请重试。",
             Self::ClipboardError => "系统剪贴板读取或写入失败，请重试。",
             Self::LinkFetchFailed => "链接元信息抓取失败，请检查网址是否可访问或稍后重试。",
+            Self::UpdateError => "检查或执行应用更新失败，请检查网络连接或稍后重试。",
+            Self::UpdateSignatureInvalid => "更新包数字签名校验失败，已中止安装以保护您的系统安全。",
+            Self::UpdatePackageInvalid => "更新包格式无效、损坏或版本不满足升级条件，请重新获取官方更新包。",
             Self::FeatureDisabled => "该实验性功能默认关闭，请在设置中确认合规说明后手动启用。",
             Self::Cancelled => "任务已取消。",
             Self::InternalError => "应用发生内部异常，请查看脱敏日志或重试。",
@@ -67,6 +73,7 @@ impl ErrorCode {
                 | Self::ProviderNetworkError
                 | Self::ProviderResponseInvalid
                 | Self::LinkFetchFailed
+                | Self::UpdateError
         )
     }
 }
@@ -207,6 +214,18 @@ impl AppError {
 
     pub fn link_fetch_failed(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::LinkFetchFailed, message)
+    }
+
+    pub fn update_error(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::UpdateError, message)
+    }
+
+    pub fn update_signature_invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::UpdateSignatureInvalid, message)
+    }
+
+    pub fn update_package_invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::UpdatePackageInvalid, message)
     }
 
     pub fn feature_disabled(message: impl Into<String>) -> Self {

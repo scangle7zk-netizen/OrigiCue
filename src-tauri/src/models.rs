@@ -43,6 +43,10 @@ pub const EVENT_SETTINGS_CHANGED: &str = "origicue://settings-changed";
 pub const EVENT_ORGANIZE_PROGRESS: &str = "origicue://organize-progress";
 pub const EVENT_KNOWLEDGE_CHANGED: &str = "origicue://knowledge-changed";
 pub const EVENT_DROPZONE_CAPTURED: &str = "origicue://dropzone-captured";
+pub const EVENT_UPDATE_PROGRESS: &str = "origicue://update-progress";
+
+pub const DEFAULT_UPDATE_ENDPOINT: &str =
+    "https://github.com/scangle7zk-netizen/OrigiCue/releases/latest/download/latest.json";
 
 fn default_organize_provider_id() -> String {
     PROVIDER_ID_MOCK.to_string()
@@ -50,6 +54,10 @@ fn default_organize_provider_id() -> String {
 
 fn default_organize_model() -> String {
     "mock-v1".to_string()
+}
+
+fn default_auto_check_updates() -> bool {
+    true
 }
 
 // --- Domain Enums ---
@@ -129,6 +137,14 @@ pub enum ThemeMode {
     Dark,
     #[default]
     System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMode {
+    #[default]
+    Standard,
+    Minimal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +512,16 @@ pub struct AppSettings {
     pub default_organize_model: String,
     #[serde(default)]
     pub dropzone_enabled: bool,
+    #[serde(default)]
+    pub ui_mode: UiMode,
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub update_endpoint_url: Option<String>,
+    #[serde(default)]
+    pub skipped_update_version: Option<String>,
+    #[serde(default)]
+    pub last_update_check_at: Option<String>,
     pub updated_at: String,
 }
 
@@ -519,6 +545,11 @@ impl Default for AppSettings {
             default_organize_provider_id: default_organize_provider_id(),
             default_organize_model: default_organize_model(),
             dropzone_enabled: false,
+            ui_mode: UiMode::Standard,
+            auto_check_updates: default_auto_check_updates(),
+            update_endpoint_url: None,
+            skipped_update_version: None,
+            last_update_check_at: None,
             updated_at: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -546,6 +577,12 @@ pub struct UpdateSettingsPayload {
     pub default_organize_provider_id: Option<String>,
     pub default_organize_model: Option<String>,
     pub dropzone_enabled: Option<bool>,
+    pub ui_mode: Option<UiMode>,
+    pub auto_check_updates: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub update_endpoint_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub skipped_update_version: Option<Option<String>>,
 }
 
 // --- Media & FFmpeg DTOs ---
@@ -1032,6 +1069,8 @@ pub struct SettingsChangedEvent {
     pub minimize_to_tray_on_close: bool,
     #[serde(default)]
     pub dropzone_enabled: bool,
+    #[serde(default)]
+    pub ui_mode: UiMode,
 }
 
 // --- Personal Knowledge Base / Inspiration Box DTOs (V1) ---
@@ -1405,6 +1444,65 @@ pub struct DropzoneCapturedEvent {
     pub title: String,
 }
 
+// --- In-App Updater DTOs (Online `latest.json` + Offline `.zip`, Ed25519 Signed) ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateSourceKind {
+    #[default]
+    Online,
+    OfflineZip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateProgressStage {
+    Checking,
+    Downloading,
+    Verifying,
+    Ready,
+    Installing,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub pub_date: Option<String>,
+    pub notes: Option<String>,
+    pub source: UpdateSourceKind,
+    pub download_size_bytes: Option<u64>,
+    pub skipped: bool,
+    pub checked_at: String,
+    pub endpoint_used: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateReadyInfo {
+    pub version: String,
+    pub notes: Option<String>,
+    pub pub_date: Option<String>,
+    pub source: UpdateSourceKind,
+    pub downloaded_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub request_id: String,
+    pub stage: UpdateProgressStage,
+    pub progress: u8,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub message: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1445,5 +1543,16 @@ mod tests {
         let ki_omitted: UpdateKnowledgeItemPayload = serde_json::from_str("{}").unwrap();
         assert_eq!(ki_omitted.category_id, None);
         assert_eq!(ki_omitted.source_url, None);
+
+        let upd_cleared: UpdateSettingsPayload = serde_json::from_str(
+            r#"{"updateEndpointUrl":null,"skippedUpdateVersion":null}"#,
+        )
+        .unwrap();
+        assert_eq!(upd_cleared.update_endpoint_url, Some(None));
+        assert_eq!(upd_cleared.skipped_update_version, Some(None));
+
+        let upd_omitted: UpdateSettingsPayload = serde_json::from_str("{}").unwrap();
+        assert_eq!(upd_omitted.update_endpoint_url, None);
+        assert_eq!(upd_omitted.skipped_update_version, None);
     }
 }

@@ -10,6 +10,7 @@ import {
   Layers,
   List,
   Loader2,
+  Maximize2,
   Pin,
   Search,
   Sparkles,
@@ -82,8 +83,10 @@ const PAGE_SIZE = 60;
 
 export function KnowledgePage() {
   const navigate = useNavigate();
-  const { settings, providers, ffmpegStatus, setInboxCount } = useAppStore();
+  const { settings, providers, ffmpegStatus, setInboxCount, toggleUiMode } =
+    useAppStore();
   const { toast } = useToast();
+  const isMinimal = settings.uiMode === "minimal";
 
   // Secondary nav & filter state
   const [navSection, setNavSection] = React.useState<NavSection>({
@@ -506,8 +509,207 @@ export function KnowledgePage() {
 
   return (
     <div className="space-y-4" data-testid="knowledge-page">
-      {/* Top Header + Global Actions */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      {isMinimal ? (
+        <div
+          data-testid="knowledge-minimal-view"
+          className="mx-auto max-w-3xl space-y-4"
+        >
+          {/* Minimal Quick Capture Bar */}
+          <KnowledgeQuickCaptureBar
+            ffmpegStatus={ffmpegStatus}
+            onCreated={() => {
+              void refreshAllData();
+            }}
+            onMetadataUpdated={(updated) => {
+              syncUpdatedItemLocally(updated);
+            }}
+          />
+
+          {/* Compact Minimal Filter Strip */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-1 rounded-lg border border-border/75 bg-secondary/40 p-0.5">
+              {(
+                [
+                  {
+                    key: "inbox",
+                    label: "待整理",
+                    count: counts.inboxCount,
+                    testId: "knav-inbox",
+                  },
+                  {
+                    key: "all",
+                    label: "全部",
+                    count: counts.totalAll,
+                    testId: "knav-all",
+                  },
+                  {
+                    key: "favorite",
+                    label: "收藏",
+                    count: null,
+                    testId: "knav-favorite",
+                  },
+                ] as const
+              ).map((tab) => {
+                const active = navSection.type === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    data-testid={tab.testId}
+                    onClick={() => setNavSection({ type: tab.key })}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                      active
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count !== null && (
+                      <span className="font-mono text-[10px] opacity-75">
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-1 items-center justify-end gap-2">
+              <div className="relative flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  data-testid="knowledge-search-input"
+                  placeholder="搜索灵感..."
+                  className="h-8 pl-8 pr-7 text-xs"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput("")}
+                    aria-label="清空搜索词"
+                    className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {counts.inboxCount > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setBatchOrganizeOpen(true)}
+                  data-testid="knowledge-batch-organize-btn"
+                  className="h-8 shrink-0 gap-1.5 text-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  整理待整理
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Focused Vertical Stream */}
+          {loading ? (
+            <div className="space-y-2.5">
+              {[1, 2, 3, 4].map((idx) => (
+                <Card key={idx} className="space-y-2 p-3.5">
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-3 w-full" />
+                </Card>
+              ))}
+            </div>
+          ) : items.length === 0 ? (
+            <Card
+              data-testid="knowledge-empty-state"
+              className="flex flex-col items-center justify-center border-dashed p-10 text-center"
+            >
+              <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-secondary/50 text-muted-foreground">
+                <Inbox className="h-4 w-4" />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">
+                {debouncedSearch
+                  ? `未找到包含「${debouncedSearch}」的灵感`
+                  : "这里很安静，随手记下第一条灵感吧"}
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                在上方输入文字、粘贴链接或按 Ctrl+V 贴图，随时按{" "}
+                <kbd className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
+                  {settings.globalShortcut}
+                </kbd>{" "}
+                速记。
+              </p>
+            </Card>
+          ) : (
+            <>
+              <div
+                data-testid="knowledge-items-container"
+                className="space-y-2"
+              >
+                {items.map((item) => (
+                  <KnowledgeCard
+                    key={item.id}
+                    item={item}
+                    category={
+                      item.categoryId ? categoryMap.get(item.categoryId) : null
+                    }
+                    viewMode="list"
+                    searchQuery={debouncedSearch}
+                    selected={selectedIds.includes(item.id)}
+                    organizing={organizingIds.has(item.id)}
+                    isClipboardMode={isClipboardOrganizeMode}
+                    onToggleSelect={toggleSelectItem}
+                    onOpenDetail={setActiveDetailItem}
+                    onTogglePin={(it) => void handleTogglePin(it)}
+                    onToggleFavorite={(it) => void handleToggleFavorite(it)}
+                    onOrganize={(it) => void handleOrganizeSingle(it)}
+                    onUndoOrganize={(it) => void handleUndoOrganize(it)}
+                    onOpenExternalUrl={(url) => void handleOpenExternalUrl(url)}
+                  />
+                ))}
+              </div>
+
+              {items.length < counts.total && (
+                <div className="flex items-center justify-center pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                    data-testid="knowledge-load-more-btn"
+                    className="h-8 gap-1.5 text-xs"
+                  >
+                    {loadingMore && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    加载更多（已显示 {items.length} / 共 {counts.total} 条）
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Subtle Escape Hatch back to Standard Mode */}
+          <div className="flex items-center justify-center gap-2 pt-2 text-[11px] text-muted-foreground">
+            <span>需要分类树、标签管理、多维筛选或打包导出？</span>
+            <button
+              type="button"
+              onClick={() => void toggleUiMode()}
+              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+            >
+              <Maximize2 className="h-3 w-3" />
+              切换回完整版
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Top Header + Global Actions */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
@@ -1064,6 +1266,8 @@ export function KnowledgePage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Right Slide-Over Detail Drawer */}
       <KnowledgeDetailDrawer

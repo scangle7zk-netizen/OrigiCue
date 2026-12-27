@@ -302,7 +302,26 @@ export async function pickExportSavePath(
 }
 
 /**
- * Domain-organized typed IPC client covering all 66 Tauri commands.
+ * Opens native file dialog to pick an offline signed update package (.zip).
+ */
+export async function pickUpdatePackageZipPath(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "选择离线签名更新包 (.zip)",
+    filters: [{ name: "签名更新包 (.zip)", extensions: ["zip"] }],
+  });
+  return typeof selected === "string" && selected.trim().length > 0
+    ? selected
+    : null;
+}
+
+/**
+ * Domain-organized typed IPC client covering all 72 Tauri commands.
  */
 export const ipc = {
   // Desktop & System (9)
@@ -457,4 +476,21 @@ export const ipc = {
     invokeCommand(IPC_COMMANDS.PREPARE_CLIPBOARD_ORGANIZE_PACKAGE, { payload }),
   parseClipboardOrganizeResponse: (payload: ClipboardOrganizeParsePayload) =>
     invokeCommand(IPC_COMMANDS.PARSE_CLIPBOARD_ORGANIZE_RESPONSE, { payload }),
+
+  // In-App Updater (6)
+  checkForUpdates: (endpointOverride?: string, includeSkipped?: boolean) =>
+    invokeCommand(IPC_COMMANDS.CHECK_FOR_UPDATES, {
+      endpointOverride,
+      includeSkipped,
+    }),
+  prepareOfflineUpdatePackage: (zipPath: string) =>
+    invokeCommand(IPC_COMMANDS.PREPARE_OFFLINE_UPDATE_PACKAGE, { zipPath }),
+  downloadUpdate: (requestId?: string) =>
+    invokeCommand(IPC_COMMANDS.DOWNLOAD_UPDATE, { requestId }),
+  installDownloadedUpdate: () =>
+    invokeCommand(IPC_COMMANDS.INSTALL_DOWNLOADED_UPDATE),
+  cancelUpdateDownload: (requestId?: string) =>
+    invokeCommand(IPC_COMMANDS.CANCEL_UPDATE_DOWNLOAD, { requestId }),
+  skipUpdateVersion: (version?: string | null) =>
+    invokeCommand(IPC_COMMANDS.SKIP_UPDATE_VERSION, { version }),
 };
