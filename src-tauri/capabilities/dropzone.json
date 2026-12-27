@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dropzone",
+  "description": "Ultra-minimal capabilities for OrigiCue floating dropzone window (drag, hide, focus, and events only; strictly zero dialog, clipboard, notification, fs, or shell permissions).",
+  "windows": ["dropzone"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus"
+  ]
+}
