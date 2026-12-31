@@ -14,6 +14,7 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
     pickFfmpegExecutablePath: vi.fn().mockResolvedValue(null),
     pickExportSavePath: vi.fn().mockResolvedValue(null),
     pickUpdatePackageZipPath: vi.fn().mockResolvedValue(null),
+    pickBoardMapPngSavePath: vi.fn().mockResolvedValue(null),
     ipc: {
       getAppInfo: vi.fn(),
       showWindow: vi.fn(),
@@ -87,6 +88,37 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
       installDownloadedUpdate: vi.fn(),
       cancelUpdateDownload: vi.fn(),
       skipUpdateVersion: vi.fn(),
+      listBoardTemplates: vi.fn(),
+      listBoards: vi.fn(),
+      getBoard: vi.fn(),
+      createBoard: vi.fn(),
+      updateBoard: vi.fn(),
+      deleteBoard: vi.fn(),
+      exportBoard: vi.fn(),
+      listBoardItems: vi.fn(),
+      getBoardItem: vi.fn(),
+      createBoardItem: vi.fn(),
+      updateBoardItem: vi.fn(),
+      deleteBoardItem: vi.fn(),
+      patchBoardItemField: vi.fn(),
+      linkBoardItemKnowledge: vi.fn(),
+      listBoardMaps: vi.fn(),
+      getBoardMap: vi.fn(),
+      createBoardMap: vi.fn(),
+      updateBoardMap: vi.fn(),
+      deleteBoardMap: vi.fn(),
+      upsertBoardMapNode: vi.fn(),
+      deleteBoardMapNode: vi.fn(),
+      batchUpdateBoardMapLayout: vi.fn(),
+      upsertBoardMapEdge: vi.fn(),
+      deleteBoardMapEdge: vi.fn(),
+      saveBoardMapPng: vi.fn(),
+      aiGenerateBoardSchema: vi.fn(),
+      aiGenerateBoardMap: vi.fn(),
+      cancelBoardAiGeneration: vi.fn(),
+      prepareClipboardBoardAiPackage: vi.fn(),
+      parseClipboardBoardAiResponse: vi.fn(),
+      applyGeneratedBoardMap: vi.fn(),
     },
   };
 });
@@ -599,22 +631,30 @@ describe("Minimal Mode <-> Standard Mode bidirectional switching", () => {
       uiMode: payload.uiMode ?? MOCK_SETTINGS.uiMode,
     }));
 
-    // 1. Starts in Standard Mode with full secondary sidebar
+    // 1. Starts in Standard Mode with full secondary sidebar & toggle inside brand header
     renderAppAt(["/"]);
     expect(await screen.findByTestId("knowledge-secondary-nav")).toBeInTheDocument();
     expect(screen.queryByTestId("minimal-layout")).not.toBeInTheDocument();
+    const standardBrandHeader = screen.getByTestId("brand-header");
+    const standardToggleBtn = screen.getByTestId("toggle-ui-mode-btn");
+    expect(standardBrandHeader).toContainElement(standardToggleBtn);
+    expect(standardToggleBtn).toHaveTextContent("极简版");
 
-    // 2. One-click switch to Minimal Mode
-    await user.click(screen.getByTestId("toggle-ui-mode-btn"));
+    // 2. One-click switch to Minimal Mode -> toggle stays inside the exact same top-left brand header
+    await user.click(standardToggleBtn);
     await waitFor(() => {
       expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "minimal" });
     });
     expect(await screen.findByTestId("minimal-layout")).toBeInTheDocument();
     expect(screen.getByTestId("knowledge-minimal-view")).toBeInTheDocument();
     expect(screen.queryByTestId("knowledge-secondary-nav")).not.toBeInTheDocument();
+    const minimalBrandHeader = screen.getByTestId("brand-header");
+    const minimalToggleBtn = screen.getByTestId("toggle-ui-mode-btn");
+    expect(minimalBrandHeader).toContainElement(minimalToggleBtn);
+    expect(minimalToggleBtn).toHaveTextContent("标准版");
 
     // 3. One-click switch back to Standard Mode
-    await user.click(screen.getByTestId("toggle-ui-mode-btn"));
+    await user.click(minimalToggleBtn);
     await waitFor(() => {
       expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "standard" });
     });
@@ -630,5 +670,120 @@ describe("Minimal Mode <-> Standard Mode bidirectional switching", () => {
     await waitFor(() => {
       expect(ipc.updateSettings).toHaveBeenCalledWith({ uiMode: "minimal" });
     });
+  });
+});
+
+describe("Knowledge Ctrl rapid/drag multi-select, Ctrl+A, & Settings toggles", () => {
+  it("supports Ctrl drag brush-select, Ctrl+A select-all, Escape clear, and Settings switches", async () => {
+    const user = userEvent.setup();
+    const secondItem = {
+      ...MOCK_KNOWLEDGE_ITEM_ORGANIZED,
+      id: "ki-organized-2",
+      title: "第二条灵感条目",
+    };
+    const thirdItem = {
+      ...MOCK_KNOWLEDGE_ITEM_ORGANIZED,
+      id: "ki-organized-3",
+      title: "第三条灵感条目",
+    };
+    vi.mocked(ipc.listKnowledgeItems).mockResolvedValue({
+      ...MOCK_KNOWLEDGE_LIST_RESULT,
+      items: [MOCK_KNOWLEDGE_ITEM_INBOX, secondItem, thirdItem],
+      total: 3,
+      totalAll: 3,
+    });
+    vi.mocked(ipc.batchUpdateKnowledgeItems).mockResolvedValue(3);
+    vi.mocked(ipc.updateSettings).mockImplementation(async (payload) => ({
+      ...MOCK_SETTINGS,
+      ...payload,
+    }));
+
+    renderAppAt(["/"]);
+    const card1 = await screen.findByTestId(
+      `knowledge-card-${MOCK_KNOWLEDGE_ITEM_INBOX.id}`
+    );
+    const card2 = screen.getByTestId(`knowledge-card-${secondItem.id}`);
+    const card3 = screen.getByTestId(`knowledge-card-${thirdItem.id}`);
+
+    // Default: no always-visible trash button and no batch bar until selected
+    expect(
+      screen.queryByTestId("knowledge-quick-trash-btn")
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("knowledge-batch-delete-btn")
+    ).not.toBeInTheDocument();
+
+    // 1. Ctrl + mousedown + mouseenter brush drag selects swept cards without opening detail drawer
+    fireEvent.mouseDown(card1, { button: 0, ctrlKey: true });
+    fireEvent.mouseEnter(card2);
+    fireEvent.mouseUp(window);
+
+    expect(card1).toHaveAttribute("data-selected", "true");
+    expect(card2).toHaveAttribute("data-selected", "true");
+    expect(card3).toHaveAttribute("data-selected", "false");
+    expect(
+      screen.queryByTestId("knowledge-detail-drawer")
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("knowledge-batch-delete-btn")).toBeInTheDocument();
+
+    // 2. Escape clears selection
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(card1).toHaveAttribute("data-selected", "false");
+      expect(
+        screen.queryByTestId("knowledge-batch-delete-btn")
+      ).not.toBeInTheDocument();
+    });
+
+    // 3. Ctrl+A selects all visible cards
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    await waitFor(() => {
+      expect(card1).toHaveAttribute("data-selected", "true");
+      expect(card2).toHaveAttribute("data-selected", "true");
+      expect(card3).toHaveAttribute("data-selected", "true");
+    });
+
+    // 4. Delete confirms batch delete of all 3
+    await user.click(screen.getByTestId("knowledge-batch-delete-btn"));
+    expect(
+      await screen.findByTestId("batch-delete-confirm-dialog")
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-batch-delete-btn"));
+    await waitFor(() => {
+      expect(ipc.batchUpdateKnowledgeItems).toHaveBeenCalledWith({
+        itemIds: [MOCK_KNOWLEDGE_ITEM_INBOX.id, secondItem.id, thirdItem.id],
+        delete: true,
+      });
+    });
+
+    // 5. Settings desktop tab exposes all 3 toggles and enables optional quick trash button
+    await user.click(screen.getByTestId("nav-settings"));
+    await user.click(await screen.findByTestId("settings-tab-desktop"));
+    expect(
+      await screen.findByTestId("knowledge-selection-settings-card")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("setting-ctrl-drag-select-switch")
+    ).toHaveAttribute("data-state", "checked");
+    expect(
+      screen.getByTestId("setting-shift-range-select-switch")
+    ).toHaveAttribute("data-state", "checked");
+    const quickTrashSwitch = screen.getByTestId(
+      "setting-quick-trash-visible-switch"
+    );
+    expect(quickTrashSwitch).toHaveAttribute("data-state", "unchecked");
+
+    await user.click(quickTrashSwitch);
+    await waitFor(() => {
+      expect(ipc.updateSettings).toHaveBeenCalledWith({
+        knowledgeQuickTrashVisible: true,
+      });
+    });
+
+    // Return to Knowledge page -> optional red quick trash button is now shown
+    await user.click(screen.getByTestId("nav-knowledge"));
+    expect(
+      await screen.findByTestId("knowledge-quick-trash-btn")
+    ).toBeInTheDocument();
   });
 });

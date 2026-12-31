@@ -37,9 +37,14 @@ export interface KnowledgeCardProps {
   viewMode: "grid" | "list";
   searchQuery?: string;
   selected: boolean;
+  quickSelectActive?: boolean;
+  shiftRangeEnabled?: boolean;
   organizing: boolean;
   isClipboardMode: boolean;
-  onToggleSelect: (id: string) => void;
+  onToggleSelect: (id: string, event?: React.MouseEvent) => void;
+  onDragSelectStart?: (id: string, event: React.MouseEvent) => void;
+  onDragSelectEnter?: (id: string) => void;
+  shouldSuppressClick?: () => boolean;
   onOpenDetail: (item: KnowledgeItem) => void;
   onTogglePin: (item: KnowledgeItem) => void;
   onToggleFavorite: (item: KnowledgeItem) => void;
@@ -72,9 +77,14 @@ export function KnowledgeCard({
   viewMode,
   searchQuery = "",
   selected,
+  quickSelectActive = false,
+  shiftRangeEnabled = true,
   organizing,
   isClipboardMode,
   onToggleSelect,
+  onDragSelectStart,
+  onDragSelectEnter,
+  shouldSuppressClick,
   onOpenDetail,
   onTogglePin,
   onToggleFavorite,
@@ -95,21 +105,47 @@ export function KnowledgeCard({
     item.linkMetadata?.description?.trim() ||
     item.content.trim();
 
+  const handleCardClick = (e: React.MouseEvent) => {
+    if (shouldSuppressClick?.()) {
+      e.preventDefault();
+      return;
+    }
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      (shiftRangeEnabled && e.shiftKey) ||
+      quickSelectActive
+    ) {
+      e.preventDefault();
+      onToggleSelect(item.id, e);
+      return;
+    }
+    onOpenDetail(item);
+  };
+
   if (viewMode === "list") {
     return (
       <div
         data-testid={`knowledge-card-${item.id}`}
-        onClick={() => onOpenDetail(item)}
+        data-selected={selected ? "true" : "false"}
+        onMouseDown={(e) => onDragSelectStart?.(item.id, e)}
+        onMouseEnter={() => onDragSelectEnter?.(item.id)}
+        onClick={handleCardClick}
         className={cn(
-          "group flex cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 transition-all hover:border-foreground/30",
-          selected ? "border-primary bg-accent/25" : "border-border/80"
+          "group flex cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 transition-all",
+          quickSelectActive && "select-none",
+          selected
+            ? "border-primary bg-accent/25 ring-1 ring-primary/30"
+            : quickSelectActive
+              ? "border-border/80 hover:border-primary/60 hover:bg-accent/15"
+              : "border-border/80 hover:border-foreground/30"
         )}
       >
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onToggleSelect(item.id);
+            onToggleSelect(item.id, e);
           }}
           aria-label={selected ? "取消选择条目" : "选择条目"}
           data-testid={`knowledge-select-${item.id}`}
@@ -118,7 +154,12 @@ export function KnowledgeCard({
           {selected ? (
             <CheckSquare className="h-4 w-4 text-primary" />
           ) : (
-            <Square className="h-4 w-4" />
+            <Square
+              className={cn(
+                "h-4 w-4",
+                quickSelectActive && "text-primary/75"
+              )}
+            />
           )}
         </button>
 
@@ -241,10 +282,18 @@ export function KnowledgeCard({
   return (
     <Card
       data-testid={`knowledge-card-${item.id}`}
-      onClick={() => onOpenDetail(item)}
+      data-selected={selected ? "true" : "false"}
+      onMouseDown={(e) => onDragSelectStart?.(item.id, e)}
+      onMouseEnter={() => onDragSelectEnter?.(item.id)}
+      onClick={handleCardClick}
       className={cn(
-        "group flex cursor-pointer flex-col overflow-hidden transition-all hover:border-foreground/30 hover:shadow-sm",
-        selected ? "border-primary ring-1 ring-primary/30" : "border-border/80"
+        "group flex cursor-pointer flex-col overflow-hidden transition-all hover:shadow-sm",
+        quickSelectActive && "select-none",
+        selected
+          ? "border-primary ring-1 ring-primary/35"
+          : quickSelectActive
+            ? "border-border/80 hover:border-primary/60"
+            : "border-border/80 hover:border-foreground/30"
       )}
     >
       {/* Optional Media / Link Preview Thumbnail */}
@@ -276,14 +325,14 @@ export function KnowledgeCard({
 
       <CardContent className="flex flex-1 flex-col gap-2.5 p-3.5">
         {/* Top Row: Selection + Badges + Pin/Fav */}
-        <div
-          className="flex items-center justify-between gap-1.5"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1">
             <button
               type="button"
-              onClick={() => onToggleSelect(item.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect(item.id, e);
+              }}
               aria-label={selected ? "取消选择条目" : "选择条目"}
               data-testid={`knowledge-select-${item.id}`}
               className="mr-0.5 text-muted-foreground hover:text-foreground"
@@ -291,7 +340,12 @@ export function KnowledgeCard({
               {selected ? (
                 <CheckSquare className="h-3.5 w-3.5 text-primary" />
               ) : (
-                <Square className="h-3.5 w-3.5" />
+                <Square
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    quickSelectActive && "text-primary/75"
+                  )}
+                />
               )}
             </button>
             <Badge
@@ -306,7 +360,10 @@ export function KnowledgeCard({
             </Badge>
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div
+            className="flex shrink-0 items-center gap-0.5"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => onTogglePin(item)}

@@ -70,7 +70,7 @@
 
 ---
 
-## 3. 全量 Tauri Command 清单（72 个：既有 66 个兼容 + 应用内签名更新新增 6 个）
+## 3. 全量 Tauri Command 清单（103 个：既有 72 个兼容 + DIY 面板与系列导图 V1 新增 31 个）
 
 ### 3.1 桌面与系统（`commands/desktop.rs` — Owner: `rust-core`，共 9 个）
 
@@ -143,6 +143,9 @@
   "updateEndpointUrl": null,
   "skippedUpdateVersion": null,
   "lastUpdateCheckAt": null,
+  "knowledgeCtrlDragSelect": true,
+  "knowledgeShiftRangeSelect": true,
+  "knowledgeQuickTrashVisible": false,
   "updatedAt": "2026-12-26T16:48:00Z"
 }
 ```
@@ -341,9 +344,55 @@
 | `cancel_update_download` | `{ requestId?: string }` | `boolean` | 取消进行中的更新下载并清理临时会话 |
 | `skip_update_version` | `{ version?: string \| null }` | `AppSettings` | 记录要忽略提醒的版本号（传入 `null`/空字符串则清除跳过记录），持久化至 `app_settings` |
 
+### 3.10 DIY 面板与系列导图（`commands/boards.rs` — Owner: `rust-core`，V1 新增 25 个）
+
+> 8 种自定义字段类型：`select`（带色选项 + `isPrimaryStatus`）、`counter`（非负整数 + `isPrimaryCounter`）、`rating`（`ratingMax: 5 | 10`）、`multiselect`、`date`、`text`、`textarea`、`url`（打开前仅放行 `http://`/`https://` 复用 `open_external_url`），均含 `showOnCard: boolean`、`sortOrder: number`。
+> 3 种导图节点类型：`item` | `group` | `note`；6 种连线类型：`sequel` | `prequel` | `spinoff` | `order` | `related` | `custom`。
+
+| 命令名 | 前端入参（camelCase） | 返回值 | 说明 |
+|---|---|---|---|
+| `list_board_templates` | 无 | `BoardTemplate[]` | 返回内置 5 套面板模板（`movies`/`anime`/`books`/`games`/`blank`）及字段定义 |
+| `list_boards` | `{ query?: ListBoardsQuery }` | `BoardSummary[]` | 列出所有自定义面板及条目/导图数量汇总（支持按名称/描述关键词筛选） |
+| `get_board` | `{ id: string }` | `BoardDetail` | 获取面板详情、字段 Schema 与下属全部导图摘要列表 |
+| `create_board` | `{ payload: CreateBoardPayload }` | `BoardDetail` | 创建面板（支持指定 `templateId` 继承模板字段或传入自定义 `fields`） |
+| `update_board` | `{ id: string, payload: UpdateBoardPayload }` | `BoardDetail` | 更新面板名称、描述、图标、配色、默认视图、字段 Schema 与排序 |
+| `delete_board` | `{ id: string }` | `void` | 删除面板（外键级联删除条目、导图、节点与连线） |
+| `export_board` | `{ payload: ExportBoardPayload }` | `ExportResult` | 导出整面板为 Markdown（含各导图 Mermaid 流程图）或 JSON，相对媒体安全打包且 `create_new(true)` 防覆盖 |
+| `list_board_items` | `{ query: ListBoardItemsQuery }` | `BoardItemListResult` | 按关键词、主状态值、标签、置顶/收藏与排序分页查询面板条目并返回主状态分布计数 |
+| `get_board_item` | `{ id: string }` | `BoardItem` | 获取单条面板条目完整字段与封面绝对路径 |
+| `create_board_item` | `{ payload: CreateBoardItemPayload }` | `BoardItem` | 新建条目（校验 `fieldValues` 与字段 Schema 一致），推送 `origicue://board-changed` |
+| `update_board_item` | `{ id: string, payload: UpdateBoardItemPayload }` | `BoardItem` | 更新条目元信息、封面（支持 `null` 清空）、自定义字段值、标签与关联知识 ID |
+| `delete_board_item` | `{ id: string }` | `void` | 删除条目（外键级联清理引用该条目的导图节点），推送 `origicue://board-changed` |
+| `patch_board_item_field` | `{ payload: PatchBoardItemFieldPayload }` | `BoardItem` | 原子更新单字段（一键切换主状态、计数器 `counterDelta: +1/-1` 钳制 `>=0`、评分等），推送 `origicue://board-changed` 即时同步全视图 |
+| `link_board_item_knowledge` | `{ payload: LinkBoardItemKnowledgePayload }` | `BoardItem` | 关联或解除关联指定知识库条目 ID（校验知识条目存在），推送 `origicue://board-changed` |
+| `list_board_maps` | `{ boardId: string }` | `BoardMapSummary[]` | 列出面板下所有系列导图摘要 |
+| `get_board_map` | `{ mapId: string }` | `BoardMapDetail` | 返回导图详情、`nodes`、`edges` 与 `itemsById`（所引用条目的完整映射） |
+| `create_board_map` | `{ payload: CreateBoardMapPayload }` | `BoardMapDetail` | 在面板下新建一张导图 |
+| `update_board_map` | `{ mapId: string, payload: UpdateBoardMapPayload }` | `BoardMapDetail` | 更新导图名称、描述、方向（`LR`/`TB`）、视口与排序 |
+| `delete_board_map` | `{ mapId: string }` | `void` | 删除导图（级联删节点与连线，不删面板条目） |
+| `upsert_board_map_node` | `{ payload: UpsertBoardMapNodePayload }` | `BoardMapNode` | 新增或更新导图节点（`item`/`group`/`note`，支持 `parentGroupId: null` 脱离分组） |
+| `delete_board_map_node` | `{ nodeId: string }` | `void` | 删除导图节点（外键级联删关联边，若为分组节点则子节点 `parent_group_id` 置空） |
+| `batch_update_board_map_layout` | `{ payload: BatchUpdateBoardMapLayoutPayload }` | `BoardMapDetail` | 事务批量保存防抖后的节点位置/尺寸/分组归属与视口 JSON |
+| `upsert_board_map_edge` | `{ payload: UpsertBoardMapEdgePayload }` | `BoardMapEdge` | 新增或更新导图有向边（校验源/目标节点同属本导图且非自环） |
+| `delete_board_map_edge` | `{ edgeId: string }` | `void` | 删除导图连线 |
+| `save_board_map_png` | `{ payload: SaveBoardMapPngPayload }` | `SaveBoardMapPngResult` | 校验前端画布导出的 PNG base64 魔数（`\x89PNG\r\n\x1a\n`）与体积上限（≤20MB），拒绝符号链接/设备前缀后以 `create_new(true)` 安全落盘 |
+
+### 3.11 DIY 面板 AI 辅助生成与一键应用（`commands/board_ai.rs` — Owner: `rust-providers`，V1 新增 6 个）
+
+> 严格遵守手动触发红线（绝不静默后台调用）；支持全部现有 Provider（含 Mock 与剪贴板桥接），解析失败在 `AppError.rawOutput` 保留脱敏原文。
+
+| 命令名 | 前端入参（camelCase） | 返回值 | 说明 |
+|---|---|---|---|
+| `ai_generate_board_schema` | `{ payload: AiGenerateBoardSchemaRequest }` | `AiGenerateBoardSchemaOutcome` | 根据自然语言需求生成面板名称、配色图标、8 类自定义字段 Schema 与示例条目预览，推送 `origicue://board-ai-progress` |
+| `ai_generate_board_map` | `{ payload: AiGenerateBoardMapRequest }` | `AiGenerateBoardMapOutcome` | 根据系列/主题描述及当前面板已有条目生成导图草案（分组、复用/建议新建条目、备注节点与关系连线），推送 `origicue://board-ai-progress` |
+| `cancel_board_ai_generation` | `{ requestId: string }` | `boolean` | 通过 `AppState::cancel_request` 取消进行中的 AI 面板/导图生成任务 |
+| `prepare_clipboard_board_ai_package` | `{ payload: ClipboardBoardAiPreparePayload }` | `ClipboardBoardAiPackage` | 针对 `schema` 或 `map` 生成包含严格 JSON Schema 的剪贴板指令包并可选复制到剪贴板 |
+| `parse_clipboard_board_ai_response` | `{ payload: ClipboardBoardAiParsePayload }` | `ClipboardBoardAiParseResult` | 容错解析粘贴回的 JSON 产出面板 Schema 或导图草案（失败保留脱敏 `rawOutput`） |
+| `apply_generated_board_map` | `{ payload: ApplyGeneratedBoardMapPayload }` | `BoardMapDetail` | 在单个 SQLite 事务中将用户预览确认后的分组、按标题去重/新建的条目、备注节点与连线写入目标导图（或新建导图），并推送 `origicue://board-changed` |
+
 ---
 
-## 4. Tauri Event 规范（9 个）
+## 4. Tauri Event 规范（11 个）
 
 所有后端推送事件统一以 `origicue://` 为前缀：
 
@@ -358,6 +407,8 @@
 | `origicue://knowledge-changed` *(V1 新增)* | `EVENT_KNOWLEDGE_CHANGED` | `KnowledgeChangedEvent` | 知识条目/分类/标签发生增删改/整理/撤销后广播，保证 `main` / `quick` / `dropzone` 实时同步 |
 | `origicue://dropzone-captured` *(V1 新增)* | `EVENT_DROPZONE_CAPTURED` | `DropzoneCapturedEvent` | 通过悬浮投递窗成功收集一条灵感后推送（携带 `itemId`、`kind`、`title` 供动效与主窗刷新） |
 | `origicue://update-progress` *(Updater 新增)* | `EVENT_UPDATE_PROGRESS` | `UpdateProgressEvent` | 在线/离线更新检查、下载、Ed25519 验签、就绪、安装与取消进度推送 |
+| `origicue://board-changed` *(Boards 新增)* | `EVENT_BOARD_CHANGED` | `BoardChangedEvent` | 面板、条目字段快捷更新、导图或一键应用变更后广播，保持卡片/表格/导图三视图实时同步 |
+| `origicue://board-ai-progress` *(Boards 新增)* | `EVENT_BOARD_AI_PROGRESS` | `BoardAiProgressEvent` | AI 生成自定义面板 Schema 或系列导图草案时的阶段进度推送 |
 
 ### Event Payload 示例
 
@@ -428,6 +479,23 @@
   "totalBytes": 3768320,
   "message": "正在下载 v0.1.1 更新包 (64%)..."
 }
+
+// origicue://board-changed
+{
+  "reason": "item_field_patched",
+  "boardId": "board-9f21...",
+  "itemIds": ["bitem-4e1a..."],
+  "mapId": null
+}
+
+// origicue://board-ai-progress
+{
+  "requestId": "bai-0194f5c2",
+  "target": "map",
+  "stage": "calling_provider",
+  "progress": 55,
+  "message": "正在调用 Gemini 生成系列导图草案..."
+}
 ```
 
 ---
@@ -495,6 +563,21 @@ END;
   - `last_update_check_at TEXT`
 - 并在 `db` 导出便捷辅助函数（如 `record_last_update_check_at(&Connection, timestamp: &str)`、`set_skipped_update_version(&Connection, version: Option<&str>) -> AppResult<AppSettings>`）供 `rust-providers` 的 `commands/updater.rs` 调用。
 
+### 5.5 SQLite v7 迁移（`0007_custom_boards`）契约（供 `rust-core` 实现）
+- 保持既有 v1–v6 全部表（含 `0006_knowledge_selection_settings`）100% 无损兼容；在 `schema_migrations` 新增版本 `7`（`0007_custom_boards`），新建 5 张表及索引：
+  1. `custom_boards`：`id TEXT PRIMARY KEY`, `name TEXT NOT NULL`, `description TEXT NOT NULL DEFAULT ''`, `icon TEXT NOT NULL DEFAULT 'layout-grid'`, `color TEXT NOT NULL DEFAULT '#6366f1'`, `template_id TEXT`, `default_view TEXT NOT NULL DEFAULT 'cards'`, `fields_json TEXT NOT NULL DEFAULT '[]'`, `sort_order INTEGER NOT NULL DEFAULT 0`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`。
+  2. `custom_board_items`：`id TEXT PRIMARY KEY`, `board_id TEXT NOT NULL REFERENCES custom_boards(id) ON DELETE CASCADE`, `title TEXT NOT NULL`, `subtitle TEXT NOT NULL DEFAULT ''`, `summary TEXT NOT NULL DEFAULT ''`, `cover_media_path TEXT`, `field_values_json TEXT NOT NULL DEFAULT '{}'`, `tags_json TEXT NOT NULL DEFAULT '[]'`, `linked_knowledge_ids_json TEXT NOT NULL DEFAULT '[]'`, `pinned INTEGER NOT NULL DEFAULT 0`, `favorite INTEGER NOT NULL DEFAULT 0`, `sort_order INTEGER NOT NULL DEFAULT 0`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`。
+  3. `custom_board_maps`：`id TEXT PRIMARY KEY`, `board_id TEXT NOT NULL REFERENCES custom_boards(id) ON DELETE CASCADE`, `name TEXT NOT NULL`, `description TEXT NOT NULL DEFAULT ''`, `direction TEXT NOT NULL DEFAULT 'LR'`, `viewport_json TEXT`, `sort_order INTEGER NOT NULL DEFAULT 0`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`。
+  4. `custom_board_map_nodes`：`id TEXT PRIMARY KEY`, `map_id TEXT NOT NULL REFERENCES custom_board_maps(id) ON DELETE CASCADE`, `node_type TEXT NOT NULL`, `item_id TEXT REFERENCES custom_board_items(id) ON DELETE CASCADE`, `parent_group_id TEXT REFERENCES custom_board_map_nodes(id) ON DELETE SET NULL`, `label TEXT NOT NULL DEFAULT ''`, `note_text TEXT NOT NULL DEFAULT ''`, `color TEXT`, `x REAL NOT NULL DEFAULT 0`, `y REAL NOT NULL DEFAULT 0`, `width REAL`, `height REAL`, `z_index INTEGER NOT NULL DEFAULT 0`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`。
+  5. `custom_board_map_edges`：`id TEXT PRIMARY KEY`, `map_id TEXT NOT NULL REFERENCES custom_board_maps(id) ON DELETE CASCADE`, `source_node_id TEXT NOT NULL REFERENCES custom_board_map_nodes(id) ON DELETE CASCADE`, `target_node_id TEXT NOT NULL REFERENCES custom_board_map_nodes(id) ON DELETE CASCADE`, `edge_type TEXT NOT NULL DEFAULT 'related'`, `label TEXT NOT NULL DEFAULT ''`, `animated INTEGER NOT NULL DEFAULT 0`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`。
+- **一次性示例种子守卫**：在 `app_meta` 写入 `key = 'custom_boards_seed_v7'` 标记；首次初始化时幂等写入 1 个中文示例面板（含若干条目与 1 张含分组/条目/备注/连线的系列导图），用户删除后绝不复活。
+- **跨模块公开仓储接口**（供 `rust-providers` 的 `commands/board_ai.rs` 调用）：
+  - `db::get_board(&Connection, board_id: &str) -> AppResult<BoardDetail>`
+  - `db::list_board_items(&Connection, &AppState, &ListBoardItemsQuery) -> AppResult<BoardItemListResult>`
+  - `db::apply_generated_board_map(&Connection, &AppState, &ApplyGeneratedBoardMapPayload) -> AppResult<BoardMapDetail>`（事务内建分组、按标题去重/建条目、建节点与连线）
+- **前端极简模式导航对齐要求（供 `frontend`）**：
+  - 在 `MainLayout.tsx` 中将极简模式导航过滤从 `NAV_ITEMS.slice(0, 2)` 改为显式按 `testId` 白名单过滤（仅保留 `nav-knowledge` 与 `nav-workbench`），确保新增 `nav-boards`（「DIY 面板」）在标准模式展示且绝不干扰极简模式。
+
 ---
 
 ## 6. 目录所有权表（严格独占，零碰撞）
@@ -505,8 +588,8 @@ END;
 | 角色 | 独占文件路径 | 只读依赖路径 |
 |---|---|---|
 | `architect` | 根配置（`.gitignore`、`README.md`、`package.json`、`pnpm-workspace.yaml`、`tsconfig.json`、`tsconfig.node.json`、`vite.config.ts`、`tailwind.config.ts`、`postcss.config.js`、`components.json`、`index.html`）、`.github/workflows/release.yml`、`scripts/build-update.mjs`、`docs/**`、`src/types/**`、`src-tauri/Cargo.toml`、`src-tauri/build.rs`、`src-tauri/tauri.conf.json`、`src-tauri/capabilities/**`、`src-tauri/icons/**`、`src-tauri/src/main.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/error.rs`、`src-tauri/src/models.rs`、`src-tauri/src/state.rs`、`src-tauri/src/commands/mod.rs` | `D:\anti\origicue`（只读参考） |
-| `rust-core` | `src-tauri/src/db/**`、`src-tauri/src/storage/**`、`src-tauri/src/secrets/**`、`src-tauri/src/commands/projects.rs`、`src-tauri/src/commands/prompts.rs`、`src-tauri/src/commands/settings.rs`、`src-tauri/src/commands/desktop.rs`、`src-tauri/src/commands/knowledge.rs` | `docs/**`、`src-tauri/src/{error,models,state,lib}.rs`、`src-tauri/src/media/mod.rs` |
-| `rust-providers` | `src-tauri/src/providers/**`、`src-tauri/src/prompts/**`、`src-tauri/src/linkmeta/**`、`src-tauri/src/updater/**`、`src-tauri/src/commands/reverse.rs`、`src-tauri/src/commands/organize.rs`、`src-tauri/src/commands/updater.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage,secrets,media}/mod.rs` |
+| `rust-core` | `src-tauri/src/db/**`、`src-tauri/src/storage/**`、`src-tauri/src/secrets/**`、`src-tauri/src/commands/projects.rs`、`src-tauri/src/commands/prompts.rs`、`src-tauri/src/commands/settings.rs`、`src-tauri/src/commands/desktop.rs`、`src-tauri/src/commands/knowledge.rs`、`src-tauri/src/commands/boards.rs` | `docs/**`、`src-tauri/src/{error,models,state,lib}.rs`、`src-tauri/src/media/mod.rs` |
+| `rust-providers` | `src-tauri/src/providers/**`、`src-tauri/src/prompts/**`、`src-tauri/src/linkmeta/**`、`src-tauri/src/updater/**`、`src-tauri/src/commands/reverse.rs`、`src-tauri/src/commands/organize.rs`、`src-tauri/src/commands/updater.rs`、`src-tauri/src/commands/board_ai.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage,secrets,media}/mod.rs` |
 | `rust-media` | `src-tauri/src/media/**`、`src-tauri/src/commands/media.rs` | `docs/**`、`src-tauri/src/{error,models,state}.rs`、`src-tauri/src/{db,storage}/mod.rs` |
 | `frontend` | `src/main.tsx`、`src/App.tsx`、`src/index.css`、`src/lib/**`、`src/hooks/**`、`src/stores/**`、`src/components/**`、`src/pages/**` | `docs/**`、`src/types/**` |
 | `qa` | `tests/**`、`src-tauri/tests/**`、`scripts/**`、`vitest.config.ts`、`eslint.config.js` | 全仓库只读；发现缺陷报告给对应作者，不修改业务源码 |

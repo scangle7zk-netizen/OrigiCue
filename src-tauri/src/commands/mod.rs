@@ -1,6 +1,8 @@
 //! Unified command module exports.
 //! Owned by `architect` — do not modify from downstream workers.
 
+pub mod board_ai;
+pub mod boards;
 pub mod desktop;
 pub mod knowledge;
 pub mod media;

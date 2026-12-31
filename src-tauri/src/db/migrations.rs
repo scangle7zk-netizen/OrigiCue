@@ -1,4 +1,4 @@
-//! Idempotent versioned SQLite schema migrations (v1 core -> v5 updater settings).
+//! Idempotent versioned SQLite schema migrations (v1 core -> v7 custom boards & series maps).
 //! Owned by `rust-core`.
 
 use chrono::Utc;
@@ -286,6 +286,115 @@ ALTER TABLE app_settings
     ADD COLUMN skipped_update_version TEXT;
 ALTER TABLE app_settings
     ADD COLUMN last_update_check_at TEXT;
+",
+    },
+    Migration {
+        version: 6,
+        name: "0006_knowledge_selection_settings",
+        sql: r"
+ALTER TABLE app_settings
+    ADD COLUMN knowledge_ctrl_drag_select INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE app_settings
+    ADD COLUMN knowledge_shift_range_select INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE app_settings
+    ADD COLUMN knowledge_quick_trash_visible INTEGER NOT NULL DEFAULT 0;
+",
+    },
+    Migration {
+        version: 7,
+        name: "0007_custom_boards",
+        sql: r"
+CREATE TABLE IF NOT EXISTS custom_boards (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    icon TEXT NOT NULL DEFAULT 'layout-grid',
+    color TEXT NOT NULL DEFAULT '#6366f1',
+    template_id TEXT,
+    default_view TEXT NOT NULL DEFAULT 'cards',
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_boards_sort
+    ON custom_boards(sort_order ASC, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS custom_board_items (
+    id TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL REFERENCES custom_boards(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    cover_media_path TEXT,
+    field_values_json TEXT NOT NULL DEFAULT '{}',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    linked_knowledge_ids_json TEXT NOT NULL DEFAULT '[]',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_board_items_board_updated
+    ON custom_board_items(board_id, pinned DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_custom_board_items_board_sort
+    ON custom_board_items(board_id, sort_order ASC, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS custom_board_maps (
+    id TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL REFERENCES custom_boards(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    direction TEXT NOT NULL DEFAULT 'LR',
+    viewport_json TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_board_maps_board_sort
+    ON custom_board_maps(board_id, sort_order ASC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS custom_board_map_nodes (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL REFERENCES custom_board_maps(id) ON DELETE CASCADE,
+    node_type TEXT NOT NULL,
+    item_id TEXT REFERENCES custom_board_items(id) ON DELETE CASCADE,
+    parent_group_id TEXT REFERENCES custom_board_map_nodes(id) ON DELETE SET NULL,
+    label TEXT NOT NULL DEFAULT '',
+    note_text TEXT NOT NULL DEFAULT '',
+    color TEXT,
+    x REAL NOT NULL DEFAULT 0,
+    y REAL NOT NULL DEFAULT 0,
+    width REAL,
+    height REAL,
+    z_index INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_board_map_nodes_map
+    ON custom_board_map_nodes(map_id, z_index ASC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_custom_board_map_nodes_item
+    ON custom_board_map_nodes(item_id);
+
+CREATE TABLE IF NOT EXISTS custom_board_map_edges (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL REFERENCES custom_board_maps(id) ON DELETE CASCADE,
+    source_node_id TEXT NOT NULL REFERENCES custom_board_map_nodes(id) ON DELETE CASCADE,
+    target_node_id TEXT NOT NULL REFERENCES custom_board_map_nodes(id) ON DELETE CASCADE,
+    edge_type TEXT NOT NULL DEFAULT 'related',
+    label TEXT NOT NULL DEFAULT '',
+    animated INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_board_map_edges_map
+    ON custom_board_map_edges(map_id, created_at ASC);
 ",
     },
 ];

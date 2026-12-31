@@ -1,17 +1,27 @@
 //! Built-in zero-network Mock provider for out-of-the-box offline demonstration and refinement.
 //! Ported and enhanced from `D:\anti\origicue\src\lib\ai\mock-reverse.ts`.
 
+use std::collections::HashMap;
 use std::time::Instant;
+
+use serde_json::{json, Value};
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    KnowledgeItemKind, MediaKind, OrganizeResult, ProviderKind, ProviderModelListResult,
-    ProviderTestResult, ReverseStructuredTags, ReverseTargetPresets, StyleBias,
+    BoardFieldDef, BoardFieldType, BoardMapDirection, BoardMapEdgeType, BoardSelectOption,
+    BoardViewMode, GeneratedBoardMapDraft, GeneratedBoardMapEdge, GeneratedBoardMapGroup,
+    GeneratedBoardMapItemNode, GeneratedBoardMapNoteNode, GeneratedBoardSampleItem,
+    GeneratedBoardSchema, KnowledgeItemKind, MediaKind, OrganizeResult, ProviderKind,
+    ProviderModelListResult, ProviderTestResult, ReverseStructuredTags, ReverseTargetPresets,
+    StyleBias,
 };
 use crate::prompts::ParsedReverseOutput;
-use crate::providers::parser::resolve_existing_category_name;
+use crate::providers::parser::{
+    enrich_map_draft_existing_item_hints, resolve_existing_category_name,
+};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 
@@ -522,6 +532,64 @@ impl ReverseProvider for MockProvider {
         })
     }
 
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            if ctx.cancel.is_cancelled() {
+                return Err(AppError::cancelled());
+            }
+
+            let schema = build_mock_board_schema(&input.prompt);
+            let model_used = if input.model.trim().is_empty() {
+                "mock-v1".to_string()
+            } else {
+                input.model.clone()
+            };
+
+            Ok(ProviderBoardSchemaOutput {
+                schema,
+                model_used,
+                notice: Some(
+                    "当前使用本地离线 Mock 引擎生成 DIY 面板结构（零网络、零费用）。可在预览中微调字段后一键创建，或切换真实模型生成。"
+                        .to_string(),
+                ),
+            })
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            if ctx.cancel.is_cancelled() {
+                return Err(AppError::cancelled());
+            }
+
+            let mut draft = build_mock_board_map(input);
+            enrich_map_draft_existing_item_hints(&mut draft, &input.existing_items);
+
+            let model_used = if input.model.trim().is_empty() {
+                "mock-v1".to_string()
+            } else {
+                input.model.clone()
+            };
+
+            Ok(ProviderBoardMapOutput {
+                draft,
+                model_used,
+                notice: Some(
+                    "当前使用本地离线 Mock 引擎生成系列导图骨架（零网络、零费用，仅预览不直接落库）。确认后将一键应用并自动排版。"
+                        .to_string(),
+                ),
+            })
+        })
+    }
+
     fn test_connection<'a>(
         &'a self,
         ctx: &'a ProviderCallContext,
@@ -800,5 +868,849 @@ fn truncate_zh(input: &str, max_chars: usize) -> String {
     } else {
         let head: String = input.chars().take(max_chars.saturating_sub(1)).collect();
         format!("{head}…")
+    }
+}
+
+fn opt(value: &str, label: &str, color: &str) -> BoardSelectOption {
+    BoardSelectOption {
+        value: value.to_string(),
+        label: label.to_string(),
+        color: color.to_string(),
+    }
+}
+
+fn make_field(
+    id: &str,
+    name: &str,
+    field_type: BoardFieldType,
+    sort_order: i32,
+    show_on_card: bool,
+) -> BoardFieldDef {
+    BoardFieldDef {
+        id: id.to_string(),
+        name: name.to_string(),
+        field_type,
+        options: Vec::new(),
+        is_primary_status: false,
+        is_primary_counter: false,
+        counter_unit: None,
+        counter_max: None,
+        rating_max: None,
+        placeholder: None,
+        show_on_card,
+        sort_order,
+    }
+}
+
+fn fv(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), v.clone()))
+        .collect()
+}
+
+fn mock_sample_item(
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    summary: impl Into<String>,
+    field_values: HashMap<String, Value>,
+    tags: Vec<String>,
+) -> GeneratedBoardSampleItem {
+    GeneratedBoardSampleItem {
+        title: title.into(),
+        subtitle: Some(subtitle.into()),
+        summary: Some(summary.into()),
+        field_values,
+        tags,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mock_map_item(
+    temp_id: &str,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    summary: impl Into<String>,
+    field_values: HashMap<String, Value>,
+    tags: Vec<String>,
+    group_temp_id: Option<&str>,
+    order_index: i32,
+) -> GeneratedBoardMapItemNode {
+    GeneratedBoardMapItemNode {
+        temp_id: temp_id.to_string(),
+        existing_item_id: None,
+        title: title.into(),
+        subtitle: Some(subtitle.into()),
+        summary: Some(summary.into()),
+        field_values: if field_values.is_empty() {
+            None
+        } else {
+            Some(field_values)
+        },
+        tags: if tags.is_empty() { None } else { Some(tags) },
+        group_temp_id: group_temp_id.map(ToString::to_string),
+        order_index: Some(order_index),
+    }
+}
+
+fn mock_map_edge(
+    source_temp_id: &str,
+    target_temp_id: &str,
+    edge_type: BoardMapEdgeType,
+    label: &str,
+) -> GeneratedBoardMapEdge {
+    GeneratedBoardMapEdge {
+        source_temp_id: source_temp_id.to_string(),
+        target_temp_id: target_temp_id.to_string(),
+        edge_type,
+        label: Some(label.to_string()),
+    }
+}
+
+fn build_mock_board_schema(prompt: &str) -> GeneratedBoardSchema {
+    let trimmed = prompt.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    if trimmed.contains("咖啡")
+        || trimmed.contains("手冲")
+        || lower.contains("coffee")
+        || lower.contains("espresso")
+    {
+        let mut status = make_field("status", "品鉴状态", BoardFieldType::Select, 0, true);
+        status.is_primary_status = true;
+        status.options = vec![
+            opt("wishlist", "想试", "#64748b"),
+            opt("brewing", "在喝", "#f59e0b"),
+            opt("finished", "已喝完", "#10b981"),
+            opt("repurchase", "必回购", "#ec4899"),
+        ];
+
+        let mut brew_count = make_field("brew_count", "冲煮杯数", BoardFieldType::Counter, 1, true);
+        brew_count.is_primary_counter = true;
+        brew_count.counter_unit = Some("杯".to_string());
+
+        let mut rating = make_field("rating", "个人评分", BoardFieldType::Rating, 2, true);
+        rating.rating_max = Some(5);
+
+        let mut roast = make_field("roast_level", "烘焙度", BoardFieldType::Select, 3, true);
+        roast.options = vec![
+            opt("light", "浅烘", "#f59e0b"),
+            opt("medium", "中烘", "#d97706"),
+            opt("dark", "深烘", "#78350f"),
+        ];
+
+        let mut flavors = make_field("flavors", "风味调性", BoardFieldType::Multiselect, 4, true);
+        flavors.options = vec![
+            opt("floral", "花香", "#ec4899"),
+            opt("citrus", "柑橘", "#f59e0b"),
+            opt("berry", "莓果", "#8b5cf6"),
+            opt("nutty", "坚果可可", "#b45309"),
+            opt("tea", "茶感", "#10b981"),
+        ];
+
+        let mut origin = make_field("origin", "产地与处理法", BoardFieldType::Text, 5, false);
+        origin.placeholder = Some("如：埃塞俄比亚 耶加雪菲 水洗".to_string());
+        let roast_date = make_field("roast_date", "烘焙日期", BoardFieldType::Date, 6, false);
+        let recipe = make_field("brew_notes", "冲煮参数与风味笔记", BoardFieldType::Textarea, 7, false);
+        let shop_url = make_field("shop_url", "购买链接", BoardFieldType::Url, 8, false);
+
+        return GeneratedBoardSchema {
+            name: "手冲咖啡豆品鉴录".to_string(),
+            description: "系统记录单品咖啡豆的产地处理法、烘焙度、冲煮参数、风味笔记与复购偏好。"
+                .to_string(),
+            icon: "Coffee".to_string(),
+            color: "#d97706".to_string(),
+            default_view: BoardViewMode::Cards,
+            fields: vec![
+                status, brew_count, rating, roast, flavors, origin, roast_date, recipe, shop_url,
+            ],
+            sample_items: vec![
+                mock_sample_item(
+                    "埃塞俄比亚 · 耶加雪菲 沃卡",
+                    "浅烘 · 水洗处理",
+                    "干香茉莉花与白桃感鲜明，入口酸质明亮干净，尾韵带蜂蜜甜感。",
+                    fv(&[
+                        ("status", json!("brewing")),
+                        ("brew_count", json!(5)),
+                        ("rating", json!(5)),
+                        ("roast_level", json!("light")),
+                        ("flavors", json!(["floral", "citrus", "tea"])),
+                        ("origin", json!("埃塞俄比亚 耶加雪菲 水洗")),
+                        ("roast_date", json!("2026-03-18")),
+                        ("brew_notes", json!("V60 92℃ 15g 粉水比 1:15，三段注水 2 分 10 秒。")),
+                        ("shop_url", json!("https://example.com/coffee/yirgacheffe")),
+                    ]),
+                    vec!["浅烘".to_string(), "花香调".to_string()],
+                ),
+                mock_sample_item(
+                    "巴拿马 · 翡翠庄园 绿标瑰夏",
+                    "浅烘 · 日晒处理",
+                    "极具辨识度的佛手柑与橙花香气，层次饱满丝滑，降温后甜感更突出。",
+                    fv(&[
+                        ("status", json!("repurchase")),
+                        ("brew_count", json!(3)),
+                        ("rating", json!(5)),
+                        ("roast_level", json!("light")),
+                        ("flavors", json!(["floral", "berry", "citrus"])),
+                        ("origin", json!("巴拿马 波奎特 日晒")),
+                        ("roast_date", json!("2026-03-02")),
+                        ("brew_notes", json!("折纸滤杯 91℃ 粉水比 1:16，慢速中心注水。")),
+                    ]),
+                    vec!["瑰夏".to_string(), "高分豆".to_string()],
+                ),
+                mock_sample_item(
+                    "哥伦比亚 · 慧兰 粉红波旁",
+                    "中浅烘 · 厌氧水洗",
+                    "酸甜平衡，带有红柚与焦糖余韵，日常手冲容错率极高。",
+                    fv(&[
+                        ("status", json!("wishlist")),
+                        ("brew_count", json!(0)),
+                        ("rating", json!(4)),
+                        ("roast_level", json!("medium")),
+                        ("flavors", json!(["berry", "nutty"])),
+                        ("origin", json!("哥伦比亚 慧兰 厌氧水洗")),
+                    ]),
+                    vec!["日常口粮".to_string()],
+                ),
+            ],
+        };
+    }
+
+    if trimmed.contains("电影")
+        || trimmed.contains("观影")
+        || trimmed.contains("影单")
+        || lower.contains("movie")
+        || lower.contains("film")
+    {
+        let mut status = make_field("status", "观影状态", BoardFieldType::Select, 0, true);
+        status.is_primary_status = true;
+        status.options = vec![
+            opt("want", "想看", "#64748b"),
+            opt("watching", "在看", "#f59e0b"),
+            opt("watched", "已看", "#10b981"),
+            opt("rewatch", "值得重刷", "#8b5cf6"),
+        ];
+
+        let mut watch_count = make_field("watch_count", "观看次数", BoardFieldType::Counter, 1, true);
+        watch_count.is_primary_counter = true;
+        watch_count.counter_unit = Some("次".to_string());
+
+        let mut rating = make_field("rating", "个人评分", BoardFieldType::Rating, 2, true);
+        rating.rating_max = Some(10);
+
+        let mut genre = make_field("genre", "影片题材", BoardFieldType::Multiselect, 3, true);
+        genre.options = vec![
+            opt("scifi", "科幻", "#0ea5e9"),
+            opt("fantasy", "奇幻", "#8b5cf6"),
+            opt("drama", "剧情", "#10b981"),
+            opt("thriller", "悬疑", "#f59e0b"),
+        ];
+
+        let director = make_field("director", "导演", BoardFieldType::Text, 4, true);
+        let watched_date = make_field("watched_date", "观影日期", BoardFieldType::Date, 5, false);
+        let review = make_field("review", "影评短记", BoardFieldType::Textarea, 6, false);
+        let ref_url = make_field("ref_url", "资料链接", BoardFieldType::Url, 7, false);
+
+        return GeneratedBoardSchema {
+            name: "私人观影档案馆".to_string(),
+            description: "沉淀想看片单、观影进度、重刷次数与系列宇宙观影脉络。".to_string(),
+            icon: "Film".to_string(),
+            color: "#6366f1".to_string(),
+            default_view: BoardViewMode::Cards,
+            fields: vec![
+                status, watch_count, rating, genre, director, watched_date, review, ref_url,
+            ],
+            sample_items: vec![
+                mock_sample_item(
+                    "指环王：护戒使者",
+                    "2001 · 史诗奇幻开篇",
+                    "恢弘的实景摄影与霍华德·肖配乐共同铸就奇幻电影里程碑。",
+                    fv(&[
+                        ("status", json!("watched")),
+                        ("watch_count", json!(3)),
+                        ("rating", json!(9.5)),
+                        ("genre", json!(["fantasy", "drama"])),
+                        ("director", json!("彼得·杰克逊")),
+                        ("watched_date", json!("2026-01-12")),
+                        ("ref_url", json!("https://www.imdb.com/title/tt0120737/")),
+                    ]),
+                    vec!["中土世界".to_string(), "加长版".to_string()],
+                ),
+                mock_sample_item(
+                    "星际穿越",
+                    "2014 · 硬核科幻",
+                    "相对论时间膨胀与父女情感交织，配乐极具感染力。",
+                    fv(&[
+                        ("status", json!("rewatch")),
+                        ("watch_count", json!(2)),
+                        ("rating", json!(9.5)),
+                        ("genre", json!(["scifi", "drama"])),
+                        ("director", json!("克里斯托弗·诺兰")),
+                    ]),
+                    vec!["科幻".to_string(), "IMAX".to_string()],
+                ),
+            ],
+        };
+    }
+
+    if trimmed.contains("书")
+        || trimmed.contains("阅读")
+        || lower.contains("book")
+        || lower.contains("reading")
+    {
+        let mut status = make_field("status", "阅读状态", BoardFieldType::Select, 0, true);
+        status.is_primary_status = true;
+        status.options = vec![
+            opt("to_read", "想读", "#64748b"),
+            opt("reading", "在读", "#0ea5e9"),
+            opt("finished", "已读完", "#10b981"),
+        ];
+
+        let mut pages = make_field("pages_read", "已读页数", BoardFieldType::Counter, 1, true);
+        pages.is_primary_counter = true;
+        pages.counter_unit = Some("页".to_string());
+
+        let mut rating = make_field("rating", "推荐指数", BoardFieldType::Rating, 2, true);
+        rating.rating_max = Some(5);
+
+        let mut category = make_field("category", "书籍分类", BoardFieldType::Multiselect, 3, true);
+        category.options = vec![
+            opt("scifi", "科幻小说", "#6366f1"),
+            opt("history", "历史社科", "#f59e0b"),
+            opt("tech", "技术与设计", "#0ea5e9"),
+            opt("essay", "随笔散文", "#10b981"),
+        ];
+
+        let author = make_field("author", "作者", BoardFieldType::Text, 4, true);
+        let finish_date = make_field("finish_date", "读完日期", BoardFieldType::Date, 5, false);
+        let notes = make_field("highlights", "书摘与感悟", BoardFieldType::Textarea, 6, false);
+        let book_url = make_field("book_url", "豆瓣/购书链接", BoardFieldType::Url, 7, false);
+
+        return GeneratedBoardSchema {
+            name: "深度阅读书单".to_string(),
+            description: "跟踪在读书籍页数进度、书摘笔记与同系列著作阅读顺序。".to_string(),
+            icon: "BookOpen".to_string(),
+            color: "#10b981".to_string(),
+            default_view: BoardViewMode::Cards,
+            fields: vec![
+                status, pages, rating, category, author, finish_date, notes, book_url,
+            ],
+            sample_items: vec![
+                mock_sample_item(
+                    "三体：地球往事",
+                    "三体三部曲 · 第一部",
+                    "以红岸基地与纳米飞刃揭开地球文明与三体文明首次接触的序幕。",
+                    fv(&[
+                        ("status", json!("finished")),
+                        ("pages_read", json!(302)),
+                        ("rating", json!(5)),
+                        ("category", json!(["scifi"])),
+                        ("author", json!("刘慈欣")),
+                        ("finish_date", json!("2026-02-20")),
+                    ]),
+                    vec!["硬科幻".to_string(), "三体".to_string()],
+                ),
+                mock_sample_item(
+                    "设计心理学",
+                    "日常的设计",
+                    "从示能、意符与反馈原则重新审视产品交互设计。",
+                    fv(&[
+                        ("status", json!("reading")),
+                        ("pages_read", json!(128)),
+                        ("rating", json!(5)),
+                        ("category", json!(["tech"])),
+                        ("author", json!("唐·诺曼")),
+                    ]),
+                    vec!["产品设计".to_string()],
+                ),
+            ],
+        };
+    }
+
+    if trimmed.contains("游戏")
+        || trimmed.contains("通关")
+        || lower.contains("game")
+        || lower.contains("steam")
+    {
+        let mut status = make_field("status", "游玩状态", BoardFieldType::Select, 0, true);
+        status.is_primary_status = true;
+        status.options = vec![
+            opt("backlog", "待玩", "#64748b"),
+            opt("playing", "在玩", "#0ea5e9"),
+            opt("completed", "已通关", "#10b981"),
+            opt("platinum", "全成就", "#f59e0b"),
+        ];
+
+        let mut hours = make_field("play_hours", "游玩时长", BoardFieldType::Counter, 1, true);
+        hours.is_primary_counter = true;
+        hours.counter_unit = Some("小时".to_string());
+
+        let mut rating = make_field("rating", "个人评分", BoardFieldType::Rating, 2, true);
+        rating.rating_max = Some(10);
+
+        let mut platforms = make_field("platforms", "游玩平台", BoardFieldType::Multiselect, 3, true);
+        platforms.options = vec![
+            opt("pc", "PC / Steam", "#0ea5e9"),
+            opt("ps5", "PS5", "#6366f1"),
+            opt("switch", "Switch", "#ef4444"),
+        ];
+
+        let genre = make_field("genre", "游戏类型", BoardFieldType::Text, 4, true);
+        let clear_date = make_field("clear_date", "通关日期", BoardFieldType::Date, 5, false);
+        let notes = make_field("review", "游玩心得", BoardFieldType::Textarea, 6, false);
+        let store_url = make_field("store_url", "商店页链接", BoardFieldType::Url, 7, false);
+
+        return GeneratedBoardSchema {
+            name: "游戏通关与白金库".to_string(),
+            description: "管理多平台待玩库、游玩时长、全成就里程碑与系列游玩顺序。".to_string(),
+            icon: "Gamepad2".to_string(),
+            color: "#8b5cf6".to_string(),
+            default_view: BoardViewMode::Cards,
+            fields: vec![
+                status, hours, rating, platforms, genre, clear_date, notes, store_url,
+            ],
+            sample_items: vec![
+                mock_sample_item(
+                    "艾尔登法环",
+                    "开放世界动作 RPG",
+                    "交界地自由探索体验与箱庭迷宫设计结合的集大成之作。",
+                    fv(&[
+                        ("status", json!("completed")),
+                        ("play_hours", json!(112)),
+                        ("rating", json!(9.5)),
+                        ("platforms", json!(["pc"])),
+                        ("genre", json!("动作 RPG")),
+                        ("clear_date", json!("2026-01-25")),
+                    ]),
+                    vec!["魂系".to_string(), "开放世界".to_string()],
+                ),
+                mock_sample_item(
+                    "塞尔达传说：旷野之息",
+                    "开放世界冒险",
+                    "物理化学引擎驱动的极致探索自由度。",
+                    fv(&[
+                        ("status", json!("platinum")),
+                        ("play_hours", json!(145)),
+                        ("rating", json!(10)),
+                        ("platforms", json!(["switch"])),
+                        ("genre", json!("冒险解谜")),
+                    ]),
+                    vec!["任天堂".to_string(), "神作".to_string()],
+                ),
+            ],
+        };
+    }
+
+    // Generic tailored DIY board schema derived from user prompt
+    let topic = extract_short_topic(trimmed, "自定义记录");
+    let mut status = make_field("status", "当前状态", BoardFieldType::Select, 0, true);
+    status.is_primary_status = true;
+    status.options = vec![
+        opt("planned", "计划中", "#64748b"),
+        opt("in_progress", "进行中", "#f59e0b"),
+        opt("completed", "已完成", "#10b981"),
+        opt("favorite", "长期珍藏", "#8b5cf6"),
+    ];
+
+    let mut count = make_field("progress_count", "累计次数", BoardFieldType::Counter, 1, true);
+    count.is_primary_counter = true;
+    count.counter_unit = Some("次".to_string());
+
+    let mut rating = make_field("rating", "个人评分", BoardFieldType::Rating, 2, true);
+    rating.rating_max = Some(5);
+
+    let mut tags_multi = make_field("highlights", "特色标签", BoardFieldType::Multiselect, 3, true);
+    tags_multi.options = vec![
+        opt("recommended", "强烈推荐", "#10b981"),
+        opt("classic", "经典必收", "#6366f1"),
+        opt("revisit", "值得复盘", "#f59e0b"),
+    ];
+
+    let category_text = make_field("category_note", "细分方向", BoardFieldType::Text, 4, true);
+    let record_date = make_field("record_date", "记录日期", BoardFieldType::Date, 5, false);
+    let notes = make_field("notes", "详细笔记", BoardFieldType::Textarea, 6, false);
+    let ref_url = make_field("reference_url", "参考链接", BoardFieldType::Url, 7, false);
+
+    GeneratedBoardSchema {
+        name: format!("{topic} · 专属面板"),
+        description: format!(
+            "围绕「{}」打造的 DIY 记录面板，支持进度统计、多维筛选与系列导图整理。",
+            truncate_zh(trimmed, 42)
+        ),
+        icon: "Sparkles".to_string(),
+        color: "#6366f1".to_string(),
+        default_view: BoardViewMode::Cards,
+        fields: vec![
+            status,
+            count,
+            rating,
+            tags_multi,
+            category_text,
+            record_date,
+            notes,
+            ref_url,
+        ],
+        sample_items: vec![
+            mock_sample_item(
+                format!("{topic} · 示例条目 A"),
+                "核心精选",
+                format!("用于演示「{topic}」面板的卡片外显字段、主状态切换与计数器体验。"),
+                fv(&[
+                    ("status", json!("in_progress")),
+                    ("progress_count", json!(2)),
+                    ("rating", json!(5)),
+                    ("highlights", json!(["recommended"])),
+                    ("category_note", json!("核心主线")),
+                    ("record_date", json!("2026-03-20")),
+                    ("reference_url", json!("https://example.com/origicue-demo")),
+                ]),
+                vec![topic.clone(), "示例".to_string()],
+            ),
+            mock_sample_item(
+                format!("{topic} · 示例条目 B"),
+                "待探索清单",
+                "可自由编辑或删除示例条目，并随时在面板设置中增删自定义字段。",
+                fv(&[
+                    ("status", json!("planned")),
+                    ("progress_count", json!(0)),
+                    ("rating", json!(4)),
+                    ("highlights", json!(["classic"])),
+                    ("category_note", json!("延伸参考")),
+                ]),
+                vec!["待探索".to_string()],
+            ),
+        ],
+    }
+}
+
+fn default_item_field_values_for_board(
+    fields: &[BoardFieldDef],
+    prefer_first_status: bool,
+) -> HashMap<String, Value> {
+    let mut map = HashMap::new();
+    if let Some(status_field) = fields
+        .iter()
+        .find(|f| f.is_primary_status && f.field_type == BoardFieldType::Select)
+    {
+        if let Some(opt) = if prefer_first_status {
+            status_field.options.first()
+        } else {
+            status_field.options.last().or_else(|| status_field.options.first())
+        } {
+            map.insert(status_field.id.clone(), Value::String(opt.value.clone()));
+        }
+    }
+    if let Some(counter_field) = fields
+        .iter()
+        .find(|f| f.is_primary_counter && f.field_type == BoardFieldType::Counter)
+    {
+        map.insert(counter_field.id.clone(), json!(0));
+    }
+    map
+}
+
+fn build_mock_board_map(input: &ProviderBoardMapInput) -> GeneratedBoardMapDraft {
+    let trimmed = input.prompt.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let fields = &input.board.summary.fields;
+    let default_fv = default_item_field_values_for_board(fields, true);
+
+    if trimmed.contains("指环王")
+        || trimmed.contains("魔戒")
+        || trimmed.contains("霍比特人")
+        || trimmed.contains("中土")
+        || lower.contains("lotr")
+        || lower.contains("lord of the rings")
+        || lower.contains("hobbit")
+    {
+        return GeneratedBoardMapDraft {
+            name: "中土世界观影路线图".to_string(),
+            description: "梳理霍比特人前传与指环王正传三部曲的时间线与推荐观影顺序。".to_string(),
+            direction: BoardMapDirection::Lr,
+            groups: vec![
+                GeneratedBoardMapGroup {
+                    temp_id: "grp-hobbit".to_string(),
+                    label: "前传 · 霍比特人三部曲".to_string(),
+                    color: Some("#f59e0b".to_string()),
+                },
+                GeneratedBoardMapGroup {
+                    temp_id: "grp-lotr".to_string(),
+                    label: "正传 · 指环王三部曲".to_string(),
+                    color: Some("#10b981".to_string()),
+                },
+            ],
+            items: vec![
+                mock_map_item(
+                    "item-hobbit-1",
+                    "霍比特人：意外之旅",
+                    "2012 · 前传第一部",
+                    "比尔博随矮人小队踏上收复孤山的冒险，并在地底洞穴偶得至尊魔戒。",
+                    default_fv.clone(),
+                    vec!["中土世界".to_string(), "前传".to_string()],
+                    Some("grp-hobbit"),
+                    1,
+                ),
+                mock_map_item(
+                    "item-hobbit-2",
+                    "霍比特人：史矛革之战",
+                    "2013 · 前传第二部",
+                    "远征队穿越幽暗密林与长湖镇，直面盘踞孤山的巨龙史矛革。",
+                    default_fv.clone(),
+                    vec!["中土世界".to_string(), "前传".to_string()],
+                    Some("grp-hobbit"),
+                    2,
+                ),
+                mock_map_item(
+                    "item-hobbit-3",
+                    "霍比特人：五军之战",
+                    "2014 · 前传完结篇",
+                    "孤山脚下各方势力爆发五军大战，也为后续魔戒危机埋下伏笔。",
+                    default_fv.clone(),
+                    vec!["中土世界".to_string(), "前传".to_string()],
+                    Some("grp-hobbit"),
+                    3,
+                ),
+                mock_map_item(
+                    "item-lotr-1",
+                    "指环王：护戒使者",
+                    "2001 · 正传第一部",
+                    "弗罗多继承魔戒，九人护戒小队从瑞文戴尔启程奔赴末日火山。",
+                    default_fv.clone(),
+                    vec!["中土世界".to_string(), "正传".to_string()],
+                    Some("grp-lotr"),
+                    4,
+                ),
+                mock_map_item(
+                    "item-lotr-2",
+                    "指环王：双塔奇兵",
+                    "2002 · 正传第二部",
+                    "护戒小队兵分三路，圣盔谷保卫战打响中土全面反击。",
+                    default_fv.clone(),
+                    vec!["中土世界".to_string(), "正传".to_string()],
+                    Some("grp-lotr"),
+                    5,
+                ),
+                mock_map_item(
+                    "item-lotr-3",
+                    "指环王：王者无敌",
+                    "2003 · 正传完结篇",
+                    "佩兰诺平原决战与末日火山终局，为第三纪元画上史诗句点。",
+                    default_fv,
+                    vec!["中土世界".to_string(), "正传".to_string()],
+                    Some("grp-lotr"),
+                    6,
+                ),
+            ],
+            notes: vec![GeneratedBoardMapNoteNode {
+                temp_id: "note-lotr-tip".to_string(),
+                label: "观影顺序建议".to_string(),
+                note_text: "首次入坑推荐按上映顺序先看《指环王》正传三部曲，再补《霍比特人》前传；重刷可按故事时间线从左到右连看加长版。".to_string(),
+                color: Some("#fef3c7".to_string()),
+                group_temp_id: None,
+            }],
+            edges: vec![
+                mock_map_edge("item-hobbit-1", "item-hobbit-2", BoardMapEdgeType::Sequel, "正统续集"),
+                mock_map_edge("item-hobbit-2", "item-hobbit-3", BoardMapEdgeType::Sequel, "正统续集"),
+                mock_map_edge("item-hobbit-3", "item-lotr-1", BoardMapEdgeType::Order, "时间线衔接（60年后）"),
+                mock_map_edge("item-lotr-1", "item-lotr-2", BoardMapEdgeType::Sequel, "正统续集"),
+                mock_map_edge("item-lotr-2", "item-lotr-3", BoardMapEdgeType::Sequel, "终章续集"),
+            ],
+        };
+    }
+
+    if trimmed.contains("漫威")
+        || trimmed.contains("复仇者")
+        || lower.contains("marvel")
+        || lower.contains("mcu")
+    {
+        return GeneratedBoardMapDraft {
+            name: "漫威无限传奇核心路线图".to_string(),
+            description: "精选 MCU 无限传奇主线必看节点，按阶段串联起源与终局之战。".to_string(),
+            direction: BoardMapDirection::Lr,
+            groups: vec![
+                GeneratedBoardMapGroup {
+                    temp_id: "grp-mcu-1".to_string(),
+                    label: "第一阶段 · 英雄集结".to_string(),
+                    color: Some("#ef4444".to_string()),
+                },
+                GeneratedBoardMapGroup {
+                    temp_id: "grp-mcu-3".to_string(),
+                    label: "第三阶段 · 无限终局".to_string(),
+                    color: Some("#8b5cf6".to_string()),
+                },
+            ],
+            items: vec![
+                mock_map_item(
+                    "item-ironman",
+                    "钢铁侠",
+                    "2008 · 宇宙开篇",
+                    "托尼·斯塔克打造马克战甲，正式拉开漫威电影宇宙序幕。",
+                    default_fv.clone(),
+                    vec!["MCU".to_string(), "起源".to_string()],
+                    Some("grp-mcu-1"),
+                    1,
+                ),
+                mock_map_item(
+                    "item-avengers1",
+                    "复仇者联盟",
+                    "2012 · 初代集结",
+                    "纽约之战促使六位初代复仇者首次并肩作战。",
+                    default_fv.clone(),
+                    vec!["MCU".to_string(), "集结".to_string()],
+                    Some("grp-mcu-1"),
+                    2,
+                ),
+                mock_map_item(
+                    "item-civilwar",
+                    "美国队长3：内战",
+                    "2016 · 阵营分裂",
+                    "索科维亚协议引发复联内部分歧，也为无限战争埋下隐患。",
+                    default_fv.clone(),
+                    vec!["MCU".to_string(), "转折点".to_string()],
+                    Some("grp-mcu-3"),
+                    3,
+                ),
+                mock_map_item(
+                    "item-infinity",
+                    "复仇者联盟3：无限战争",
+                    "2018 · 灭霸降临",
+                    "灭霸集齐六颗无限宝石，宇宙半数生命化为灰烬。",
+                    default_fv.clone(),
+                    vec!["MCU".to_string(), "高潮".to_string()],
+                    Some("grp-mcu-3"),
+                    4,
+                ),
+                mock_map_item(
+                    "item-endgame",
+                    "复仇者联盟4：终局之战",
+                    "2019 · 十年终章",
+                    "穿越时间劫持宝石，终局之战为无限传奇画上句号。",
+                    default_fv,
+                    vec!["MCU".to_string(), "终章".to_string()],
+                    Some("grp-mcu-3"),
+                    5,
+                ),
+            ],
+            notes: vec![GeneratedBoardMapNoteNode {
+                temp_id: "note-mcu-tip".to_string(),
+                label: "补片建议".to_string(),
+                note_text: "若想补充宇宙观背景，可在《复联3》前穿插观看《银河护卫队》与《雷神3》。".to_string(),
+                color: Some("#dbeafe".to_string()),
+                group_temp_id: None,
+            }],
+            edges: vec![
+                mock_map_edge("item-ironman", "item-avengers1", BoardMapEdgeType::Order, "推荐顺序"),
+                mock_map_edge("item-avengers1", "item-civilwar", BoardMapEdgeType::Order, "主线推进"),
+                mock_map_edge("item-civilwar", "item-infinity", BoardMapEdgeType::Order, "前情铺垫"),
+                mock_map_edge("item-infinity", "item-endgame", BoardMapEdgeType::Sequel, "直接续集"),
+            ],
+        };
+    }
+
+    build_generic_mock_board_map(trimmed, &default_fv)
+}
+
+fn build_generic_mock_board_map(
+    prompt: &str,
+    default_fv: &HashMap<String, Value>,
+) -> GeneratedBoardMapDraft {
+    let topic = extract_short_topic(prompt, "精选系列");
+    GeneratedBoardMapDraft {
+        name: format!("{topic} · 系列导图"),
+        description: format!(
+            "根据「{}」自动梳理的阶段分组、核心作品节点与推荐体验顺序。",
+            truncate_zh(prompt, 40)
+        ),
+        direction: BoardMapDirection::Lr,
+        groups: vec![
+            GeneratedBoardMapGroup {
+                temp_id: "grp-main".to_string(),
+                label: format!("第一阶段 · {topic}核心主线"),
+                color: Some("#6366f1".to_string()),
+            },
+            GeneratedBoardMapGroup {
+                temp_id: "grp-extend".to_string(),
+                label: "第二阶段 · 深化与衍生".to_string(),
+                color: Some("#10b981".to_string()),
+            },
+        ],
+        items: vec![
+            mock_map_item(
+                "item-1",
+                format!("{topic}：启程篇"),
+                "推荐入门起点",
+                format!("建立「{topic}」核心设定与世界观基调的首部作品。"),
+                default_fv.clone(),
+                vec![topic.clone(), "入门必看".to_string()],
+                Some("grp-main"),
+                1,
+            ),
+            mock_map_item(
+                "item-2",
+                format!("{topic}：进阶篇"),
+                "核心主线续作",
+                "承接前作冲突并全面展开关键人物与世界观脉络。",
+                default_fv.clone(),
+                vec![topic.clone(), "核心主线".to_string()],
+                Some("grp-main"),
+                2,
+            ),
+            mock_map_item(
+                "item-3",
+                format!("{topic}：终章篇"),
+                "主线收束高潮",
+                "回收全系列伏笔，完成情感与主题的最终升华。",
+                default_fv.clone(),
+                vec![topic.clone(), "完结篇".to_string()],
+                Some("grp-extend"),
+                3,
+            ),
+            mock_map_item(
+                "item-4",
+                format!("{topic}：外传番外"),
+                "同世界观衍生",
+                "从配角或支线视角补全世界观细节，建议主线完成后体验。",
+                default_fv.clone(),
+                vec![topic, "衍生外传".to_string()],
+                Some("grp-extend"),
+                4,
+            ),
+        ],
+        notes: vec![GeneratedBoardMapNoteNode {
+            temp_id: "note-guide".to_string(),
+            label: "体验贴士".to_string(),
+            note_text: "建议按箭头方向从左向右依次体验主线，再结合兴趣补完衍生外传；所有节点均可在画布中自由编辑与连线。".to_string(),
+            color: Some("#fef3c7".to_string()),
+            group_temp_id: None,
+        }],
+        edges: vec![
+            mock_map_edge("item-1", "item-2", BoardMapEdgeType::Sequel, "正统续集"),
+            mock_map_edge("item-2", "item-3", BoardMapEdgeType::Sequel, "主线完结"),
+            mock_map_edge("item-2", "item-4", BoardMapEdgeType::Spinoff, "衍生外传"),
+        ],
+    }
+}
+
+fn extract_short_topic(prompt: &str, fallback: &str) -> String {
+    let cleaned = prompt
+        .trim()
+        .trim_start_matches("帮我")
+        .trim_start_matches("请帮我")
+        .trim_start_matches("生成一个")
+        .trim_start_matches("生成")
+        .trim_start_matches("做一个")
+        .trim_start_matches("设计一个")
+        .trim_start_matches("创建一个")
+        .trim_start_matches("整理")
+        .trim();
+    let first = cleaned
+        .split(['，', ',', '。', '.', '；', ';', '\n', '、'])
+        .next()
+        .unwrap_or(cleaned)
+        .trim();
+    if first.is_empty() {
+        fallback.to_string()
+    } else {
+        truncate_zh(first, 14)
     }
 }

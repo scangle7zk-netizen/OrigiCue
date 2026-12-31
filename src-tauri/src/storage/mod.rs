@@ -16,8 +16,9 @@ use crate::models::DataDirSubpath;
 use crate::state::AppState;
 
 pub use export::{
-    export_knowledge_package, export_project_package, render_knowledge_markdown,
-    render_project_markdown, ExportPromptBundle,
+    export_board_package, export_knowledge_package, export_project_package, render_board_markdown,
+    render_knowledge_markdown, render_project_markdown, save_board_map_png_file,
+    ExportPromptBundle,
 };
 
 const MAX_UUID_WRITE_ATTEMPTS: usize = 5;

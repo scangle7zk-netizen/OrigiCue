@@ -2,6 +2,7 @@
 //! and resilient structured output parser for reverse prompting.
 //! Owned by `rust-providers`.
 
+pub mod board_ai;
 pub mod clipboard;
 pub mod organize;
 pub mod schema;
@@ -10,6 +11,13 @@ pub mod templates;
 use crate::error::AppResult;
 use crate::models::{MediaKind, ReverseResult, ReverseStructuredTags, ReverseTargetPresets, StyleBias};
 
+pub use board_ai::{
+    board_map_example_json, board_map_output_json_schema, board_schema_example_json,
+    board_schema_output_json_schema, build_board_map_system_instruction,
+    build_board_map_user_prompt, build_board_schema_system_instruction,
+    build_board_schema_user_prompt, build_clipboard_board_ai_instructions,
+    build_clipboard_board_map_prompt, build_clipboard_board_schema_prompt,
+};
 pub use clipboard::{build_clipboard_bridge_instructions, build_clipboard_bridge_prompt};
 pub use organize::{
     build_clipboard_organize_instructions, build_clipboard_organize_prompt,

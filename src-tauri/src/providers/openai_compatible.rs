@@ -11,6 +11,8 @@ use crate::models::{
     ProviderKind, ProviderModelListResult, ProviderTestResult,
 };
 use crate::prompts::{
+    build_board_map_system_instruction, build_board_map_user_prompt,
+    build_board_schema_system_instruction, build_board_schema_user_prompt,
     build_organize_system_instruction, build_organize_user_prompt,
     build_refine_system_instruction, build_refine_user_prompt,
     build_system_instruction_with_schema, build_user_prompt_detailed,
@@ -19,9 +21,12 @@ use crate::providers::http::{
     build_http_client, is_local_base_url, map_http_status_error, normalize_base_url,
     read_file_as_base64, send_text_with_retry, DEFAULT_MAX_RETRIES,
 };
-use crate::providers::parser::{parse_organize_output, parse_reverse_output};
+use crate::providers::parser::{
+    parse_board_map_output, parse_board_schema_output, parse_organize_output, parse_reverse_output,
+};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 
@@ -435,6 +440,212 @@ impl ReverseProvider for OpenAiCompatibleProvider {
 
             Ok(ProviderOrganizeOutput {
                 result,
+                model_used: model,
+                notice: None,
+            })
+        })
+    }
+
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            let base_url = resolve_base_url(ctx);
+            let api_key = resolve_auth_key(ctx, &base_url)?;
+            let secrets = ctx.secrets_to_redact();
+            let model = if input.model.trim().is_empty() {
+                ctx.config.default_model.trim().to_string()
+            } else {
+                input.model.trim().to_string()
+            };
+            if model.is_empty() {
+                return Err(AppError::validation("请先在设置中指定模型名称。"));
+            }
+
+            let client = build_http_client(ctx.config.timeout_sec)?;
+            let endpoint = format!("{base_url}/chat/completions");
+            let system_prompt = build_board_schema_system_instruction(true);
+            let user_text = build_board_schema_user_prompt(&input.prompt);
+
+            let build_body = |with_response_format: bool| -> Value {
+                let mut payload = json!({
+                    "model": model,
+                    "messages": [
+                        { "role": "system", "content": system_prompt },
+                        { "role": "user", "content": user_text }
+                    ],
+                    "temperature": 0.3,
+                    "max_tokens": 4096
+                });
+                if with_response_format {
+                    payload["response_format"] = json!({ "type": "json_object" });
+                }
+                payload
+            };
+
+            let first_payload = build_body(true);
+            let mut resp = send_text_with_retry(
+                || {
+                    apply_headers(
+                        client.post(&endpoint),
+                        api_key,
+                        ctx.config.extra_headers.as_ref(),
+                    )
+                    .json(&first_payload)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "OpenAI 兼容接口",
+            )
+            .await?;
+
+            if resp.status.as_u16() == 400
+                && (resp.body.to_ascii_lowercase().contains("response_format")
+                    || resp.body.to_ascii_lowercase().contains("json_object"))
+            {
+                let fallback_payload = build_body(false);
+                resp = send_text_with_retry(
+                    || {
+                        apply_headers(
+                            client.post(&endpoint),
+                            api_key,
+                            ctx.config.extra_headers.as_ref(),
+                        )
+                        .json(&fallback_payload)
+                    },
+                    &ctx.cancel,
+                    DEFAULT_MAX_RETRIES,
+                    &secrets,
+                    "OpenAI 兼容接口",
+                )
+                .await?;
+            }
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "OpenAI 兼容接口",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_chat_completion_text(&resp.body, &secrets)?;
+            let schema = parse_board_schema_output(&raw_text)
+                .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardSchemaOutput {
+                schema,
+                model_used: model,
+                notice: None,
+            })
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            let base_url = resolve_base_url(ctx);
+            let api_key = resolve_auth_key(ctx, &base_url)?;
+            let secrets = ctx.secrets_to_redact();
+            let model = if input.model.trim().is_empty() {
+                ctx.config.default_model.trim().to_string()
+            } else {
+                input.model.trim().to_string()
+            };
+            if model.is_empty() {
+                return Err(AppError::validation("请先在设置中指定模型名称。"));
+            }
+
+            let client = build_http_client(ctx.config.timeout_sec)?;
+            let endpoint = format!("{base_url}/chat/completions");
+            let system_prompt = build_board_map_system_instruction(true);
+            let user_text = build_board_map_user_prompt(
+                &input.board,
+                &input.existing_items,
+                &input.prompt,
+            );
+
+            let build_body = |with_response_format: bool| -> Value {
+                let mut payload = json!({
+                    "model": model,
+                    "messages": [
+                        { "role": "system", "content": system_prompt },
+                        { "role": "user", "content": user_text }
+                    ],
+                    "temperature": 0.3,
+                    "max_tokens": 4096
+                });
+                if with_response_format {
+                    payload["response_format"] = json!({ "type": "json_object" });
+                }
+                payload
+            };
+
+            let first_payload = build_body(true);
+            let mut resp = send_text_with_retry(
+                || {
+                    apply_headers(
+                        client.post(&endpoint),
+                        api_key,
+                        ctx.config.extra_headers.as_ref(),
+                    )
+                    .json(&first_payload)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "OpenAI 兼容接口",
+            )
+            .await?;
+
+            if resp.status.as_u16() == 400
+                && (resp.body.to_ascii_lowercase().contains("response_format")
+                    || resp.body.to_ascii_lowercase().contains("json_object"))
+            {
+                let fallback_payload = build_body(false);
+                resp = send_text_with_retry(
+                    || {
+                        apply_headers(
+                            client.post(&endpoint),
+                            api_key,
+                            ctx.config.extra_headers.as_ref(),
+                        )
+                        .json(&fallback_payload)
+                    },
+                    &ctx.cancel,
+                    DEFAULT_MAX_RETRIES,
+                    &secrets,
+                    "OpenAI 兼容接口",
+                )
+                .await?;
+            }
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "OpenAI 兼容接口",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_chat_completion_text(&resp.body, &secrets)?;
+            let draft = parse_board_map_output(
+                &raw_text,
+                &input.existing_items,
+                &input.board.summary.fields,
+            )
+            .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardMapOutput {
+                draft,
                 model_used: model,
                 notice: None,
             })

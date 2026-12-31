@@ -232,12 +232,12 @@ fn smooth_upgrade_from_v1_schema_preserves_legacy_data_and_seeds_v2_defaults() {
         .with_db(db::init_database)
         .expect("upgrade v1 -> v2 must succeed");
 
-    // 3. Assert schema version == 5 and all legacy records remain 100% intact
+    // 3. Assert schema version == 7 and all legacy records remain 100% intact
     assert_eq!(
         state
             .with_db(db::current_schema_version)
             .expect("schema version"),
-        5
+        7
     );
 
     let settings = state
@@ -255,6 +255,10 @@ fn smooth_upgrade_from_v1_schema_preserves_legacy_data_and_seeds_v2_defaults() {
     assert_eq!(settings.update_endpoint_url, None);
     assert_eq!(settings.skipped_update_version, None);
     assert_eq!(settings.last_update_check_at, None);
+    // Verify 3 new v6 knowledge selection columns received expected defaults
+    assert!(settings.knowledge_ctrl_drag_select);
+    assert!(settings.knowledge_shift_range_select);
+    assert!(!settings.knowledge_quick_trash_visible);
 
     let legacy_proj = state
         .with_db(|conn| db::get_project(conn, &state, "legacy-proj-1"))

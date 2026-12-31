@@ -260,6 +260,18 @@ pub fn update_settings(
         next.skipped_update_version = db::normalize_optional_semver(skipped_opt.as_deref())?;
     }
 
+    if let Some(ctrl_drag) = payload.knowledge_ctrl_drag_select {
+        next.knowledge_ctrl_drag_select = ctrl_drag;
+    }
+
+    if let Some(shift_range) = payload.knowledge_shift_range_select {
+        next.knowledge_shift_range_select = shift_range;
+    }
+
+    if let Some(quick_trash) = payload.knowledge_quick_trash_visible {
+        next.knowledge_quick_trash_visible = quick_trash;
+    }
+
     let saved = state.with_db(|conn| db::save_app_settings(conn, &next))?;
     state.set_minimize_to_tray(saved.minimize_to_tray_on_close);
 

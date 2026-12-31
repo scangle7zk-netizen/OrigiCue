@@ -7,8 +7,9 @@ use std::pin::Pin;
 
 use crate::error::AppResult;
 use crate::models::{
-    AppSettings, KnowledgeItem, MediaKind, OrganizeResult, ProviderCapabilities, ProviderConfig,
-    ProviderKind, ProviderModelListResult, ProviderTestResult, ReverseResult, StyleBias,
+    AppSettings, BoardDetail, BoardItem, GeneratedBoardMapDraft, GeneratedBoardSchema,
+    KnowledgeItem, MediaKind, OrganizeResult, ProviderCapabilities, ProviderConfig, ProviderKind,
+    ProviderModelListResult, ProviderTestResult, ReverseResult, StyleBias,
 };
 use crate::prompts::ParsedReverseOutput;
 use crate::state::CancelToken;
@@ -85,6 +86,40 @@ pub struct ProviderOrganizeOutput {
     pub notice: Option<String>,
 }
 
+/// Normalized execution input for manually-triggered AI DIY Board Schema generation.
+#[derive(Debug, Clone)]
+pub struct ProviderBoardSchemaInput {
+    pub request_id: String,
+    pub prompt: String,
+    pub model: String,
+}
+
+/// Core output returned by `ReverseProvider::generate_board_schema`.
+#[derive(Debug, Clone)]
+pub struct ProviderBoardSchemaOutput {
+    pub schema: GeneratedBoardSchema,
+    pub model_used: String,
+    pub notice: Option<String>,
+}
+
+/// Normalized execution input for manually-triggered AI Series Map Draft generation.
+#[derive(Debug, Clone)]
+pub struct ProviderBoardMapInput {
+    pub request_id: String,
+    pub board: BoardDetail,
+    pub existing_items: Vec<BoardItem>,
+    pub prompt: String,
+    pub model: String,
+}
+
+/// Core output returned by `ReverseProvider::generate_board_map`.
+#[derive(Debug, Clone)]
+pub struct ProviderBoardMapOutput {
+    pub draft: GeneratedBoardMapDraft,
+    pub model_used: String,
+    pub notice: Option<String>,
+}
+
 /// Per-call runtime context (config, decrypted runtime API key, settings snapshot, cancellation token).
 #[derive(Debug, Clone)]
 pub struct ProviderCallContext {
@@ -134,6 +169,20 @@ pub trait ReverseProvider: Send + Sync {
         ctx: &'a ProviderCallContext,
         input: &'a ProviderOrganizeInput,
     ) -> BoxFuture<'a, AppResult<ProviderOrganizeOutput>>;
+
+    /// Executes manually-triggered AI DIY Board schema generation (preview only, no DB write).
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>>;
+
+    /// Executes manually-triggered AI Series Map draft generation (preview only, no DB write).
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>>;
 
     /// Tests provider reachability, authentication, and model availability.
     fn test_connection<'a>(

@@ -485,6 +485,29 @@ export function SettingsPage() {
     }
   };
 
+  const handleToggleKnowledgeSelectionOption = async (
+    key:
+      | "knowledgeCtrlDragSelect"
+      | "knowledgeShiftRangeSelect"
+      | "knowledgeQuickTrashVisible",
+    checked: boolean,
+    label: string
+  ) => {
+    try {
+      await updateSettings({ [key]: checked });
+      toast({
+        title: checked ? `已开启「${label}」` : `已关闭「${label}」`,
+        variant: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "保存快捷多选设置失败",
+        description: formatIpcError(err),
+        variant: "error",
+      });
+    }
+  };
+
   const handleToggleMinimizeTray = async (checked: boolean) => {
     try {
       await updateSettings({ minimizeToTrayOnClose: checked });
@@ -1477,6 +1500,111 @@ export function SettingsPage() {
                     隐藏侧边栏与复杂筛选项，单栏聚焦灵感速记与提示词反推，随时一键切回完整版。
                   </p>
                 </button>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Knowledge Quick Selection & Batch Management Preferences */}
+          <Card data-testid="knowledge-selection-settings-card">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm">知识库快捷多选与管理</CardTitle>
+              <CardDescription className="text-xs">
+                按个人习惯自由开关快捷选卡方式，修改后立即生效；默认均支持{" "}
+                <kbd className="rounded bg-secondary px-1 py-0.5 font-mono text-[10px]">
+                  Ctrl + 单击
+                </kbd>{" "}
+                跳选、
+                <kbd className="rounded bg-secondary px-1 py-0.5 font-mono text-[10px]">
+                  Ctrl + A
+                </kbd>{" "}
+                全选当前列表、
+                <kbd className="rounded bg-secondary px-1 py-0.5 font-mono text-[10px]">
+                  Delete
+                </kbd>{" "}
+                删除已选与{" "}
+                <kbd className="rounded bg-secondary px-1 py-0.5 font-mono text-[10px]">
+                  Esc
+                </kbd>{" "}
+                清空选择。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex items-start justify-between gap-4 rounded-lg border border-border/80 bg-secondary/20 px-3.5 py-2.5">
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="setting-ctrl-drag-select"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    Ctrl 拖动扫选（单键连选）
+                  </Label>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    按住 Ctrl 并按下左键滑过卡片，可像刷子一样连续勾选或取消，一只手按着 Ctrl 就能同时完成跳选与连选。
+                  </p>
+                </div>
+                <Switch
+                  id="setting-ctrl-drag-select"
+                  data-testid="setting-ctrl-drag-select-switch"
+                  checked={settings.knowledgeCtrlDragSelect ?? true}
+                  onCheckedChange={(checked) =>
+                    void handleToggleKnowledgeSelectionOption(
+                      "knowledgeCtrlDragSelect",
+                      checked,
+                      "Ctrl 拖动扫选"
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-lg border border-border/80 bg-secondary/20 px-3.5 py-2.5">
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="setting-shift-range-select"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    Shift 首尾范围连选
+                  </Label>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    先选中首张卡片，再按住 Shift 点击末张卡片，自动选中两张之间的全部条目（Windows 资源管理器习惯）。
+                  </p>
+                </div>
+                <Switch
+                  id="setting-shift-range-select"
+                  data-testid="setting-shift-range-select-switch"
+                  checked={settings.knowledgeShiftRangeSelect ?? true}
+                  onCheckedChange={(checked) =>
+                    void handleToggleKnowledgeSelectionOption(
+                      "knowledgeShiftRangeSelect",
+                      checked,
+                      "Shift 首尾范围连选"
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-lg border border-border/80 bg-secondary/20 px-3.5 py-2.5">
+                <div className="space-y-0.5">
+                  <Label
+                    htmlFor="setting-quick-trash-visible"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    工具栏常驻红色快捷垃圾桶
+                  </Label>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    关闭时界面更清爽，仅选中卡片后显示红色删除栏；开启后在列表右上角常驻红色垃圾桶，点一下即可单手点选或一键删除已选条目。
+                  </p>
+                </div>
+                <Switch
+                  id="setting-quick-trash-visible"
+                  data-testid="setting-quick-trash-visible-switch"
+                  checked={settings.knowledgeQuickTrashVisible ?? false}
+                  onCheckedChange={(checked) =>
+                    void handleToggleKnowledgeSelectionOption(
+                      "knowledgeQuickTrashVisible",
+                      checked,
+                      "工具栏常驻红色快捷垃圾桶"
+                    )
+                  }
+                />
               </div>
             </CardContent>
           </Card>

@@ -42,6 +42,9 @@ const FALLBACK_SETTINGS: AppSettings = {
   updateEndpointUrl: null,
   skippedUpdateVersion: null,
   lastUpdateCheckAt: null,
+  knowledgeCtrlDragSelect: true,
+  knowledgeShiftRangeSelect: true,
+  knowledgeQuickTrashVisible: false,
   updatedAt: new Date(0).toISOString(),
 };
 

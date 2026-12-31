@@ -4,17 +4,27 @@ import {
   DEFAULT_ERROR_MESSAGES,
   IPC_COMMANDS,
   isIpcError,
+  type AiGenerateBoardMapRequest,
+  type AiGenerateBoardSchemaRequest,
+  type ApplyGeneratedBoardMapPayload,
   type BatchOrganizeKnowledgeRequest,
+  type BatchUpdateBoardMapLayoutPayload,
   type BatchUpdateKnowledgePayload,
+  type ClipboardBoardAiParsePayload,
+  type ClipboardBoardAiPreparePayload,
   type ClipboardBridgeParsePayload,
   type ClipboardBridgePreparePayload,
   type ClipboardOrganizeParsePayload,
   type ClipboardOrganizePreparePayload,
+  type CreateBoardItemPayload,
+  type CreateBoardMapPayload,
+  type CreateBoardPayload,
   type CreateKnowledgeItemPayload,
   type CreateProjectPayload,
   type CreatePromptPayload,
   type CreatePromptVersionPayload,
   type DataDirSubpath,
+  type ExportBoardPayload,
   type ExportKnowledgePayload,
   type ExportProjectPayload,
   type FetchLinkMetadataPayload,
@@ -26,21 +36,31 @@ import {
   type IpcEventMap,
   type IpcEventName,
   type KnowledgeQuery,
+  type LinkBoardItemKnowledgePayload,
+  type ListBoardItemsQuery,
+  type ListBoardsQuery,
   type ListProjectsQuery,
   type ListPromptsQuery,
   type OrganizeKnowledgeRequest,
+  type PatchBoardItemFieldPayload,
   type PreprocessVideoPayload,
   type QuickWindowMode,
   type RefineReverseRequest,
   type ReverseRequest,
   type RollbackPromptVersionPayload,
+  type SaveBoardMapPngPayload,
   type SaveKnowledgeToProjectPayload,
   type SaveReverseToKnowledgePayload,
   type SaveReverseToProjectPayload,
+  type UpdateBoardItemPayload,
+  type UpdateBoardMapPayload,
+  type UpdateBoardPayload,
   type UpdateKnowledgeItemPayload,
   type UpdateProjectPayload,
   type UpdatePromptPayload,
   type UpdateSettingsPayload,
+  type UpsertBoardMapEdgePayload,
+  type UpsertBoardMapNodePayload,
   type UpsertKnowledgeCategoryPayload,
   type UpsertProviderPayload,
   type WindowLabel,
@@ -321,7 +341,29 @@ export async function pickUpdatePackageZipPath(): Promise<string | null> {
 }
 
 /**
- * Domain-organized typed IPC client covering all 72 Tauri commands.
+ * Opens native save file dialog for exporting a series map canvas as PNG.
+ */
+export async function pickBoardMapPngSavePath(
+  defaultFilename: string
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const selected = await save({
+    title: "导出系列导图为 PNG 图片",
+    defaultPath: defaultFilename.endsWith(".png")
+      ? defaultFilename
+      : `${defaultFilename}.png`,
+    filters: [{ name: "PNG 图片", extensions: ["png"] }],
+  });
+  return typeof selected === "string" && selected.trim().length > 0
+    ? selected
+    : null;
+}
+
+/**
+ * Domain-organized typed IPC client covering all 103 Tauri commands.
  */
 export const ipc = {
   // Desktop & System (9)
@@ -493,4 +535,70 @@ export const ipc = {
     invokeCommand(IPC_COMMANDS.CANCEL_UPDATE_DOWNLOAD, { requestId }),
   skipUpdateVersion: (version?: string | null) =>
     invokeCommand(IPC_COMMANDS.SKIP_UPDATE_VERSION, { version }),
+
+  // Custom Boards & Series Maps (25)
+  listBoardTemplates: () => invokeCommand(IPC_COMMANDS.LIST_BOARD_TEMPLATES),
+  listBoards: (query?: ListBoardsQuery) =>
+    invokeCommand(IPC_COMMANDS.LIST_BOARDS, { query }),
+  getBoard: (id: string) => invokeCommand(IPC_COMMANDS.GET_BOARD, { id }),
+  createBoard: (payload: CreateBoardPayload) =>
+    invokeCommand(IPC_COMMANDS.CREATE_BOARD, { payload }),
+  updateBoard: (id: string, payload: UpdateBoardPayload) =>
+    invokeCommand(IPC_COMMANDS.UPDATE_BOARD, { id, payload }),
+  deleteBoard: (id: string) =>
+    invokeCommand(IPC_COMMANDS.DELETE_BOARD, { id }),
+  exportBoard: (payload: ExportBoardPayload) =>
+    invokeCommand(IPC_COMMANDS.EXPORT_BOARD, { payload }),
+
+  listBoardItems: (query: ListBoardItemsQuery) =>
+    invokeCommand(IPC_COMMANDS.LIST_BOARD_ITEMS, { query }),
+  getBoardItem: (id: string) =>
+    invokeCommand(IPC_COMMANDS.GET_BOARD_ITEM, { id }),
+  createBoardItem: (payload: CreateBoardItemPayload) =>
+    invokeCommand(IPC_COMMANDS.CREATE_BOARD_ITEM, { payload }),
+  updateBoardItem: (id: string, payload: UpdateBoardItemPayload) =>
+    invokeCommand(IPC_COMMANDS.UPDATE_BOARD_ITEM, { id, payload }),
+  deleteBoardItem: (id: string) =>
+    invokeCommand(IPC_COMMANDS.DELETE_BOARD_ITEM, { id }),
+  patchBoardItemField: (payload: PatchBoardItemFieldPayload) =>
+    invokeCommand(IPC_COMMANDS.PATCH_BOARD_ITEM_FIELD, { payload }),
+  linkBoardItemKnowledge: (payload: LinkBoardItemKnowledgePayload) =>
+    invokeCommand(IPC_COMMANDS.LINK_BOARD_ITEM_KNOWLEDGE, { payload }),
+
+  listBoardMaps: (boardId: string) =>
+    invokeCommand(IPC_COMMANDS.LIST_BOARD_MAPS, { boardId }),
+  getBoardMap: (mapId: string) =>
+    invokeCommand(IPC_COMMANDS.GET_BOARD_MAP, { mapId }),
+  createBoardMap: (payload: CreateBoardMapPayload) =>
+    invokeCommand(IPC_COMMANDS.CREATE_BOARD_MAP, { payload }),
+  updateBoardMap: (mapId: string, payload: UpdateBoardMapPayload) =>
+    invokeCommand(IPC_COMMANDS.UPDATE_BOARD_MAP, { mapId, payload }),
+  deleteBoardMap: (mapId: string) =>
+    invokeCommand(IPC_COMMANDS.DELETE_BOARD_MAP, { mapId }),
+  upsertBoardMapNode: (payload: UpsertBoardMapNodePayload) =>
+    invokeCommand(IPC_COMMANDS.UPSERT_BOARD_MAP_NODE, { payload }),
+  deleteBoardMapNode: (nodeId: string) =>
+    invokeCommand(IPC_COMMANDS.DELETE_BOARD_MAP_NODE, { nodeId }),
+  batchUpdateBoardMapLayout: (payload: BatchUpdateBoardMapLayoutPayload) =>
+    invokeCommand(IPC_COMMANDS.BATCH_UPDATE_BOARD_MAP_LAYOUT, { payload }),
+  upsertBoardMapEdge: (payload: UpsertBoardMapEdgePayload) =>
+    invokeCommand(IPC_COMMANDS.UPSERT_BOARD_MAP_EDGE, { payload }),
+  deleteBoardMapEdge: (edgeId: string) =>
+    invokeCommand(IPC_COMMANDS.DELETE_BOARD_MAP_EDGE, { edgeId }),
+  saveBoardMapPng: (payload: SaveBoardMapPngPayload) =>
+    invokeCommand(IPC_COMMANDS.SAVE_BOARD_MAP_PNG, { payload }),
+
+  // Custom Boards AI Generation (6)
+  aiGenerateBoardSchema: (payload: AiGenerateBoardSchemaRequest) =>
+    invokeCommand(IPC_COMMANDS.AI_GENERATE_BOARD_SCHEMA, { payload }),
+  aiGenerateBoardMap: (payload: AiGenerateBoardMapRequest) =>
+    invokeCommand(IPC_COMMANDS.AI_GENERATE_BOARD_MAP, { payload }),
+  cancelBoardAiGeneration: (requestId: string) =>
+    invokeCommand(IPC_COMMANDS.CANCEL_BOARD_AI_GENERATION, { requestId }),
+  prepareClipboardBoardAiPackage: (payload: ClipboardBoardAiPreparePayload) =>
+    invokeCommand(IPC_COMMANDS.PREPARE_CLIPBOARD_BOARD_AI_PACKAGE, { payload }),
+  parseClipboardBoardAiResponse: (payload: ClipboardBoardAiParsePayload) =>
+    invokeCommand(IPC_COMMANDS.PARSE_CLIPBOARD_BOARD_AI_RESPONSE, { payload }),
+  applyGeneratedBoardMap: (payload: ApplyGeneratedBoardMapPayload) =>
+    invokeCommand(IPC_COMMANDS.APPLY_GENERATED_BOARD_MAP, { payload }),
 };

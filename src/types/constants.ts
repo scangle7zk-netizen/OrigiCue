@@ -1,6 +1,11 @@
 // Shared domain constants & display metadata for OrigiCue Desktop.
 
 import type {
+  BoardFieldType,
+  BoardMapEdgeType,
+  BoardMapNodeType,
+  BoardTemplateId,
+  BoardViewMode,
   KnowledgeCaptureSource,
   KnowledgeItemKind,
   KnowledgeItemStatus,
@@ -256,4 +261,44 @@ export const KNOWLEDGE_CAPTURE_SOURCE_LABELS: Record<
   drag_drop: "拖拽导入",
   reverse_result: "反推收藏",
   browser_extension: "浏览器扩展",
+};
+
+export const BOARD_TEMPLATE_LABELS: Record<BoardTemplateId, string> = {
+  movies: "影视追剧清单",
+  anime: "二次元追番与系列",
+  books: "阅读书单与笔记",
+  games: "游戏通关与评测",
+  blank: "空白自定义面板",
+};
+
+export const BOARD_VIEW_MODE_LABELS: Record<BoardViewMode, string> = {
+  cards: "卡片视图",
+  table: "表格视图",
+  map: "系列导图",
+};
+
+export const BOARD_FIELD_TYPE_LABELS: Record<BoardFieldType, string> = {
+  select: "单选状态",
+  counter: "计数器",
+  rating: "评分",
+  multiselect: "多选标签",
+  date: "日期",
+  text: "单行文本",
+  textarea: "多行备注",
+  url: "链接",
+};
+
+export const BOARD_MAP_NODE_TYPE_LABELS: Record<BoardMapNodeType, string> = {
+  item: "条目节点",
+  group: "分组容器",
+  note: "自由备注",
+};
+
+export const BOARD_MAP_EDGE_TYPE_LABELS: Record<BoardMapEdgeType, string> = {
+  sequel: "续作",
+  prequel: "前传",
+  spinoff: "外传 / 衍生",
+  order: "推荐顺序",
+  related: "关联",
+  custom: "自定义关系",
 };

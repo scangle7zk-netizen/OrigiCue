@@ -97,6 +97,23 @@
   - 知识库条目一键「转存到项目提示词」（`save_knowledge_to_project`）；
   - 支持全量、按分类或按当前筛选条件导出为结构化 Markdown 或 JSON（`export_knowledge`，打包相对路径媒体且绝不覆盖已有文件）。
 
+### 2.6 DIY 面板与系列导图（Custom Boards & Maps，V1 一级模块）
+- **一级导航与多视图工作台（`#/boards`、`#/boards/:boardId`）**：
+  - 标准模式下在一级侧边栏新增「DIY 面板」（`nav-boards`）；极简模式继续专注于「知识库 / 灵感箱」与「反推工作台」（显式按 `testId` 过滤，不依赖数组下标切片）。
+  - 每个自定义面板支持 3 种联动视图：**卡片视图（`cards`）**、**表格视图（`table`）**、**系列导图（`map`，支持同一面板创建多张导图）**。
+- **内置模板与 8 种自定义字段**：
+  - 内置 5 套开箱模板：`movies`（影视追剧清单）、`anime`（二次元追番与系列）、`books`（阅读书单与笔记）、`games`（游戏通关与评测）、`blank`（空白自定义面板），并支持完全自定义字段增删改排序；
+  - 8 种强类型字段：`select`（带色选项 + `isPrimaryStatus` 主状态胶囊）、`counter`（非负整数 + `isPrimaryCounter` 快捷 `+1`/`-1` 计数器）、`rating`（5 星或 10 分制）、`multiselect`、`date`、`text`、`textarea`、`url`（打开前仅放行 `http://`/`https://` 经既有 `open_external_url`）；
+  - 卡片/表格/导图节点上的一键切状态、计数器 `+1`/`-1`、评分修改全部经 `patch_board_item_field` 原子落库，并推送 `origicue://board-changed` 实时同步全视图。
+- **多导图与自由画布（React Flow v12 + Dagre）**：
+  - 支持 3 种节点类型：`item`（引用面板条目，实时展示封面/主状态/主计数器/评分）、`group`（分组容器，如「正片系列」「剧场版」「第一季」）、`note`（自由备注便签）；
+  - 支持 6 种有向关系连线：`sequel`（续作）、`prequel`（前传）、`spinoff`（外传/衍生）、`order`（推荐顺序）、`related`（关联）、`custom`（自定义关系）；
+  - 支持 Dagre 一键自动排版（`LR` 左右 / `TB` 上下）、防抖批量保存布局与视口（`batch_update_board_map_layout`）、知识库条目双向关联（`link_board_item_knowledge`）、画布 PNG 导出（前端 `html-to-image` 导出 base64 → Rust 校验 PNG 魔数后防覆盖落盘）以及整面板 Markdown（含每张导图的 Mermaid 流程图）与 JSON 导出（含相对媒体打包）。
+- **手动触发 AI 辅助生成与剪贴板桥接**：
+  - 严格遵守「仅手动触发、绝不静默后台调用」红线；
+  - 支持 AI 生成自定义面板字段 Schema 与示例条目预览（`ai_generate_board_schema`），支持 AI 为当前面板生成系列导图草案（分组、复用/新建条目、备注节点与连线，`ai_generate_board_map`），均推送 `origicue://board-ai-progress`、支持 `CancelToken` 取消与剪贴板桥接模式；
+  - AI 导图草案经用户预览确认后，通过 `apply_generated_board_map` 在单个 SQLite 事务中一键落库。
+
 ---
 
 ## 3. 试用版非目标（Non-Goals）

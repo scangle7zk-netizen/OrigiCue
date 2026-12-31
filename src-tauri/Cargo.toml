@@ -1,6 +1,6 @@
 [package]
 name = "origicue-desktop"
-version = "0.1.0"
+version = "0.1.2"
 description = "OrigiCue 溯词 — 本地优先的 AI 提示词反推与项目版本工作台（Windows 桌面版）"
 authors = ["OrigiCue"]
 edition = "2021"

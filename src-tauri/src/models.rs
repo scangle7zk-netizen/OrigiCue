@@ -44,6 +44,8 @@ pub const EVENT_ORGANIZE_PROGRESS: &str = "origicue://organize-progress";
 pub const EVENT_KNOWLEDGE_CHANGED: &str = "origicue://knowledge-changed";
 pub const EVENT_DROPZONE_CAPTURED: &str = "origicue://dropzone-captured";
 pub const EVENT_UPDATE_PROGRESS: &str = "origicue://update-progress";
+pub const EVENT_BOARD_CHANGED: &str = "origicue://board-changed";
+pub const EVENT_BOARD_AI_PROGRESS: &str = "origicue://board-ai-progress";
 
 pub const DEFAULT_UPDATE_ENDPOINT: &str =
     "https://github.com/scangle7zk-netizen/OrigiCue/releases/latest/download/latest.json";
@@ -522,6 +524,12 @@ pub struct AppSettings {
     pub skipped_update_version: Option<String>,
     #[serde(default)]
     pub last_update_check_at: Option<String>,
+    #[serde(default = "default_auto_check_updates")]
+    pub knowledge_ctrl_drag_select: bool,
+    #[serde(default = "default_auto_check_updates")]
+    pub knowledge_shift_range_select: bool,
+    #[serde(default)]
+    pub knowledge_quick_trash_visible: bool,
     pub updated_at: String,
 }
 
@@ -550,6 +558,9 @@ impl Default for AppSettings {
             update_endpoint_url: None,
             skipped_update_version: None,
             last_update_check_at: None,
+            knowledge_ctrl_drag_select: true,
+            knowledge_shift_range_select: true,
+            knowledge_quick_trash_visible: false,
             updated_at: chrono::Utc::now().to_rfc3339(),
         }
     }
@@ -583,6 +594,9 @@ pub struct UpdateSettingsPayload {
     pub update_endpoint_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub skipped_update_version: Option<Option<String>>,
+    pub knowledge_ctrl_drag_select: Option<bool>,
+    pub knowledge_shift_range_select: Option<bool>,
+    pub knowledge_quick_trash_visible: Option<bool>,
 }
 
 // --- Media & FFmpeg DTOs ---
@@ -1503,6 +1517,688 @@ pub struct UpdateProgressEvent {
     pub message: String,
 }
 
+// --- Custom Boards & Series Maps DTOs (V1) ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardTemplateId {
+    Movies,
+    Anime,
+    Books,
+    Games,
+    Blank,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardViewMode {
+    #[default]
+    Cards,
+    Table,
+    Map,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardFieldType {
+    Select,
+    Counter,
+    Rating,
+    Multiselect,
+    Date,
+    Text,
+    Textarea,
+    Url,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum BoardMapDirection {
+    #[default]
+    #[serde(rename = "LR")]
+    Lr,
+    #[serde(rename = "TB")]
+    Tb,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardMapNodeType {
+    Item,
+    Group,
+    Note,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardMapEdgeType {
+    Sequel,
+    Prequel,
+    Spinoff,
+    Order,
+    #[default]
+    Related,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardItemSortBy {
+    #[default]
+    PinnedUpdatedDesc,
+    UpdatedDesc,
+    CreatedDesc,
+    SortOrderAsc,
+    TitleAsc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardAiTargetKind {
+    Schema,
+    Map,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardSelectOption {
+    pub value: String,
+    pub label: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardFieldDef {
+    pub id: String,
+    pub name: String,
+    pub field_type: BoardFieldType,
+    #[serde(default)]
+    pub options: Vec<BoardSelectOption>,
+    #[serde(default)]
+    pub is_primary_status: bool,
+    #[serde(default)]
+    pub is_primary_counter: bool,
+    #[serde(default)]
+    pub counter_unit: Option<String>,
+    #[serde(default)]
+    pub counter_max: Option<u32>,
+    #[serde(default)]
+    pub rating_max: Option<u8>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default = "default_show_on_card")]
+    pub show_on_card: bool,
+    #[serde(default)]
+    pub sort_order: i32,
+}
+
+fn default_show_on_card() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardTemplate {
+    pub id: BoardTemplateId,
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub color: String,
+    pub default_view: BoardViewMode,
+    pub fields: Vec<BoardFieldDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub color: String,
+    pub template_id: Option<BoardTemplateId>,
+    pub default_view: BoardViewMode,
+    pub fields: Vec<BoardFieldDef>,
+    pub item_count: u32,
+    pub map_count: u32,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapViewport {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapSummary {
+    pub id: String,
+    pub board_id: String,
+    pub name: String,
+    pub description: String,
+    pub direction: BoardMapDirection,
+    pub viewport: Option<BoardMapViewport>,
+    pub node_count: u32,
+    pub edge_count: u32,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardDetail {
+    #[serde(flatten)]
+    pub summary: BoardSummary,
+    pub maps: Vec<BoardMapSummary>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListBoardsQuery {
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBoardPayload {
+    pub name: String,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub template_id: Option<BoardTemplateId>,
+    pub default_view: Option<BoardViewMode>,
+    pub fields: Option<Vec<BoardFieldDef>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBoardPayload {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub default_view: Option<BoardViewMode>,
+    pub fields: Option<Vec<BoardFieldDef>>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportBoardPayload {
+    pub board_id: String,
+    pub format: ExportFormat,
+    pub output_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItem {
+    pub id: String,
+    pub board_id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub summary: String,
+    pub cover_media_path: Option<String>,
+    pub cover_media_absolute_path: Option<String>,
+    pub field_values: HashMap<String, serde_json::Value>,
+    pub tags: Vec<String>,
+    pub linked_knowledge_ids: Vec<String>,
+    pub pinned: bool,
+    pub favorite: bool,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListBoardItemsQuery {
+    pub board_id: String,
+    pub q: Option<String>,
+    pub status_value: Option<String>,
+    pub tag: Option<String>,
+    pub pinned: Option<bool>,
+    pub favorite: Option<bool>,
+    pub sort: Option<BoardItemSortBy>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardItemListResult {
+    pub items: Vec<BoardItem>,
+    pub total: u32,
+    pub status_counts: HashMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBoardItemPayload {
+    pub board_id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub summary: Option<String>,
+    pub cover_media_path: Option<String>,
+    pub field_values: Option<HashMap<String, serde_json::Value>>,
+    pub tags: Option<Vec<String>>,
+    pub linked_knowledge_ids: Option<Vec<String>>,
+    pub pinned: Option<bool>,
+    pub favorite: Option<bool>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBoardItemPayload {
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub summary: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cover_media_path: Option<Option<String>>,
+    pub field_values: Option<HashMap<String, serde_json::Value>>,
+    pub tags: Option<Vec<String>>,
+    pub linked_knowledge_ids: Option<Vec<String>>,
+    pub pinned: Option<bool>,
+    pub favorite: Option<bool>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchBoardItemFieldPayload {
+    pub item_id: String,
+    pub field_id: String,
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub counter_delta: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkBoardItemKnowledgePayload {
+    pub item_id: String,
+    pub knowledge_item_id: String,
+    pub link: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapNode {
+    pub id: String,
+    pub map_id: String,
+    pub node_type: BoardMapNodeType,
+    pub item_id: Option<String>,
+    pub parent_group_id: Option<String>,
+    pub label: String,
+    pub note_text: String,
+    pub color: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub z_index: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapEdge {
+    pub id: String,
+    pub map_id: String,
+    pub source_node_id: String,
+    pub target_node_id: String,
+    pub edge_type: BoardMapEdgeType,
+    pub label: String,
+    pub animated: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapDetail {
+    pub map: BoardMapSummary,
+    pub nodes: Vec<BoardMapNode>,
+    pub edges: Vec<BoardMapEdge>,
+    pub items_by_id: HashMap<String, BoardItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateBoardMapPayload {
+    pub board_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub direction: Option<BoardMapDirection>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateBoardMapPayload {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub direction: Option<BoardMapDirection>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub viewport: Option<Option<BoardMapViewport>>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertBoardMapNodePayload {
+    pub id: Option<String>,
+    pub map_id: String,
+    pub node_type: BoardMapNodeType,
+    pub item_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub parent_group_id: Option<Option<String>>,
+    pub label: Option<String>,
+    pub note_text: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub color: Option<Option<String>>,
+    pub x: f64,
+    pub y: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub z_index: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardMapNodeLayoutPatch {
+    pub node_id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub parent_group_id: Option<Option<String>>,
+    pub z_index: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchUpdateBoardMapLayoutPayload {
+    pub map_id: String,
+    pub nodes: Vec<BoardMapNodeLayoutPatch>,
+    pub viewport: Option<BoardMapViewport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertBoardMapEdgePayload {
+    pub id: Option<String>,
+    pub map_id: String,
+    pub source_node_id: String,
+    pub target_node_id: String,
+    pub edge_type: BoardMapEdgeType,
+    pub label: Option<String>,
+    pub animated: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBoardMapPngPayload {
+    pub map_id: String,
+    pub png_base64: String,
+    pub output_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBoardMapPngResult {
+    pub written_path: String,
+    pub size_bytes: u64,
+}
+
+// --- Custom Boards AI Generation DTOs ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardSampleItem {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub field_values: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardSchema {
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub color: String,
+    #[serde(default)]
+    pub default_view: BoardViewMode,
+    pub fields: Vec<BoardFieldDef>,
+    #[serde(default)]
+    pub sample_items: Vec<GeneratedBoardSampleItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiGenerateBoardSchemaRequest {
+    pub request_id: Option<String>,
+    pub prompt: String,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiGenerateBoardSchemaOutcome {
+    pub request_id: String,
+    pub schema: GeneratedBoardSchema,
+    pub provider_id: String,
+    pub provider_kind: ProviderKind,
+    pub model_used: String,
+    pub elapsed_ms: u64,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardMapGroup {
+    pub temp_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardMapItemNode {
+    pub temp_id: String,
+    #[serde(default)]
+    pub existing_item_id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub field_values: Option<HashMap<String, serde_json::Value>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub group_temp_id: Option<String>,
+    #[serde(default)]
+    pub order_index: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardMapNoteNode {
+    pub temp_id: String,
+    pub label: String,
+    pub note_text: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub group_temp_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardMapEdge {
+    pub source_temp_id: String,
+    pub target_temp_id: String,
+    #[serde(default)]
+    pub edge_type: BoardMapEdgeType,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedBoardMapDraft {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub direction: BoardMapDirection,
+    #[serde(default)]
+    pub groups: Vec<GeneratedBoardMapGroup>,
+    #[serde(default)]
+    pub items: Vec<GeneratedBoardMapItemNode>,
+    #[serde(default)]
+    pub notes: Vec<GeneratedBoardMapNoteNode>,
+    #[serde(default)]
+    pub edges: Vec<GeneratedBoardMapEdge>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiGenerateBoardMapRequest {
+    pub request_id: Option<String>,
+    pub board_id: String,
+    pub prompt: String,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub include_existing_items: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiGenerateBoardMapOutcome {
+    pub request_id: String,
+    pub board_id: String,
+    pub draft: GeneratedBoardMapDraft,
+    pub provider_id: String,
+    pub provider_kind: ProviderKind,
+    pub model_used: String,
+    pub elapsed_ms: u64,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardBoardAiPreparePayload {
+    pub target: BoardAiTargetKind,
+    pub board_id: Option<String>,
+    pub prompt: String,
+    pub copy_to_clipboard: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardBoardAiPackage {
+    pub target: BoardAiTargetKind,
+    pub prompt_text: String,
+    pub copied_to_clipboard: bool,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardBoardAiParsePayload {
+    pub target: BoardAiTargetKind,
+    pub board_id: Option<String>,
+    pub raw_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardBoardAiParseResult {
+    pub target: BoardAiTargetKind,
+    pub schema: Option<GeneratedBoardSchema>,
+    pub map_draft: Option<GeneratedBoardMapDraft>,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyGeneratedBoardMapPayload {
+    pub board_id: String,
+    pub target_map_id: Option<String>,
+    pub draft: GeneratedBoardMapDraft,
+    pub replace_existing: Option<bool>,
+}
+
+// --- Custom Boards Event Payloads ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardChangeReason {
+    BoardCreated,
+    BoardUpdated,
+    BoardDeleted,
+    ItemCreated,
+    ItemUpdated,
+    ItemFieldPatched,
+    ItemDeleted,
+    MapCreated,
+    MapUpdated,
+    MapDeleted,
+    MapLayoutUpdated,
+    MapApplied,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardChangedEvent {
+    pub reason: BoardChangeReason,
+    pub board_id: String,
+    pub item_ids: Vec<String>,
+    pub map_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardAiProgressStage {
+    Preparing,
+    CallingProvider,
+    ParsingOutput,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardAiProgressEvent {
+    pub request_id: String,
+    pub target: BoardAiTargetKind,
+    pub stage: BoardAiProgressStage,
+    pub progress: u8,
+    pub message: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1554,5 +2250,14 @@ mod tests {
         let upd_omitted: UpdateSettingsPayload = serde_json::from_str("{}").unwrap();
         assert_eq!(upd_omitted.update_endpoint_url, None);
         assert_eq!(upd_omitted.skipped_update_version, None);
+
+        let item_cleared: UpdateBoardItemPayload =
+            serde_json::from_str(r#"{"coverMediaPath":null}"#).unwrap();
+        assert_eq!(item_cleared.cover_media_path, Some(None));
+
+        let node_cleared: BoardMapNodeLayoutPatch =
+            serde_json::from_str(r#"{"nodeId":"n1","x":10.0,"y":20.0,"parentGroupId":null}"#)
+                .unwrap();
+        assert_eq!(node_cleared.parent_group_id, Some(None));
     }
 }

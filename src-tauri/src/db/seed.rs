@@ -21,6 +21,7 @@ use super::{
 
 const SEED_FLAG_KEY: &str = "initial_seed_v1";
 const KNOWLEDGE_CATEGORIES_SEED_FLAG_KEY: &str = "knowledge_categories_seed_v2";
+const CUSTOM_BOARDS_SEED_FLAG_KEY: &str = "custom_boards_seed_v7";
 
 struct BuiltinProviderSeed {
     id: &'static str,
@@ -164,13 +165,14 @@ const BUILTIN_PROVIDERS: &[BuiltinProviderSeed] = &[
 ];
 
 /// Seeds singleton settings, 6 built-in providers, 7 default knowledge categories (once),
-/// and starter projects (first launch only).
+/// starter projects (first launch only), and 1 demo custom board with series map (once).
 pub fn seed_defaults(conn: &Connection) -> AppResult<()> {
     let now = Utc::now().to_rfc3339();
     seed_app_settings(conn, &now)?;
     seed_builtin_providers(conn, &now)?;
     seed_knowledge_categories_once(conn, &now)?;
     seed_starter_projects_once(conn, &now)?;
+    seed_custom_boards_once(conn, &now)?;
     Ok(())
 }
 
@@ -201,8 +203,11 @@ fn seed_app_settings(conn: &Connection, now: &str) -> AppResult<()> {
             update_endpoint_url,
             skipped_update_version,
             last_update_check_at,
+            knowledge_ctrl_drag_select,
+            knowledge_shift_range_select,
+            knowledge_quick_trash_visible,
             updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         params![
             "default",
             defaults.image_provider_id,
@@ -227,6 +232,9 @@ fn seed_app_settings(conn: &Connection, now: &str) -> AppResult<()> {
             defaults.update_endpoint_url,
             defaults.skipped_update_version,
             defaults.last_update_check_at,
+            i64::from(defaults.knowledge_ctrl_drag_select),
+            i64::from(defaults.knowledge_shift_range_select),
+            i64::from(defaults.knowledge_quick_trash_visible),
             now,
         ],
     )?;
@@ -634,4 +642,287 @@ fn insert_agent_starter_project(conn: &Connection, now: &str) -> AppResult<()> {
     )?;
 
     Ok(())
+}
+
+/// Seeds 1 rich demo board ("观影记录示例") with 6 series movie items and 1 Middle-earth
+/// watch-order map (groups + item nodes + note node + typed edges) once on v7 migration.
+/// Deleting the demo board will never resurrect it thanks to the `app_meta` guard.
+fn seed_custom_boards_once(conn: &Connection, now: &str) -> AppResult<()> {
+    let flag: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = ?1",
+            params![CUSTOM_BOARDS_SEED_FLAG_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    if flag.is_some() {
+        return Ok(());
+    }
+
+    let board_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM custom_boards", [], |row| row.get(0))?;
+    if board_count > 0 {
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES (?1, '1', ?2)",
+            params![CUSTOM_BOARDS_SEED_FLAG_KEY, now],
+        )?;
+        return Ok(());
+    }
+
+    conn.execute_batch("SAVEPOINT origicue_seed_boards_v7;")?;
+    let tx_res = (|| -> AppResult<()> {
+        let movies_tpl = super::boards_repo::builtin_board_templates()
+            .into_iter()
+            .find(|t| t.id == crate::models::BoardTemplateId::Movies)
+            .expect("movies template exists");
+        let fields_json = serde_json::to_string(&movies_tpl.fields)?;
+
+        let board_id = "seed-board-movies-demo";
+        conn.execute(
+            "INSERT INTO custom_boards (
+                id, name, description, icon, color, template_id, default_view,
+                fields_json, sort_order, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, 'movies', 'cards', ?6, 10, ?7, ?8)",
+            params![
+                board_id,
+                "观影记录示例",
+                "开箱可体验的自定义 DIY 面板示例：包含观影状态、观看次数计数、五星评分、类型标签、导演年份与系列观影路线导图（可自由编辑或删除）。",
+                movies_tpl.icon,
+                movies_tpl.color,
+                fields_json,
+                now,
+                now,
+            ],
+        )?;
+
+        struct SeedMovie {
+            id: &'static str,
+            title: &'static str,
+            subtitle: &'static str,
+            summary: &'static str,
+            fields_json: &'static str,
+            tags_json: &'static str,
+            pinned: i64,
+            favorite: i64,
+            sort_order: i64,
+        }
+
+        let movies = [
+            SeedMovie {
+                id: "seed-bitem-lotr-1",
+                title: "指环王：护戒使者",
+                subtitle: "The Fellowship of the Ring (2001)",
+                summary: "中土史诗开篇，夏尔启程与护戒小队集结，实景美术与配乐巅峰。",
+                fields_json: r#"{"status":"watched","watch_count":3,"rating":5,"genres":["奇幻","剧情"],"watched_date":"2026-01-12","director_year":"彼得·杰克逊 / 2001","review":"加长版细节极其丰满，霍比屯配乐一响瞬间代入。"}"#,
+                tags_json: r#"["中土世界","史诗奇幻","加长版必看"]"#,
+                pinned: 1,
+                favorite: 1,
+                sort_order: 10,
+            },
+            SeedMovie {
+                id: "seed-bitem-lotr-2",
+                title: "指环王：双塔奇兵",
+                subtitle: "The Two Towers (2002)",
+                summary: "三线并行叙事，圣盔谷雨夜攻防战堪称影史冷兵器战争标杆。",
+                fields_json: r#"{"status":"watched","watch_count":2,"rating":5,"genres":["奇幻","动作"],"watched_date":"2026-01-18","director_year":"彼得·杰克逊 / 2002","review":"咕噜的人格分裂表演与圣盔谷黎明援军百看不厌。"}"#,
+                tags_json: r#"["中土世界","战争史诗"]"#,
+                pinned: 0,
+                favorite: 1,
+                sort_order: 20,
+            },
+            SeedMovie {
+                id: "seed-bitem-lotr-3",
+                title: "指环王：王者无敌",
+                subtitle: "The Return of the King (2003)",
+                summary: "佩兰诺平原洛汗骑兵冲锋与末日火山终章，横扫 11 项奥斯卡。",
+                fields_json: r#"{"status":"watched","watch_count":2,"rating":5,"genres":["奇幻","剧情"],"watched_date":"2026-01-25","director_year":"彼得·杰克逊 / 2003","review":"灰港离别余韵悠长，三部曲连看体验无可替代。"}"#,
+                tags_json: r#"["中土世界","奥斯卡最佳影片"]"#,
+                pinned: 0,
+                favorite: 1,
+                sort_order: 30,
+            },
+            SeedMovie {
+                id: "seed-bitem-hobbit-1",
+                title: "霍比特人：意外之旅",
+                subtitle: "The Hobbit: An Unexpected Journey (2012)",
+                summary: "正传 60 年前，比尔博随矮人远征队踏上收复孤山之旅并偶得至尊魔戒。",
+                fields_json: r#"{"status":"watching","watch_count":1,"rating":4,"genres":["奇幻","动作"],"watched_date":"2026-02-02","director_year":"彼得·杰克逊 / 2012","review":"节奏更偏冒险童话，建议在看完正传三部曲后再补。"}"#,
+                tags_json: r#"["中土世界","前传"]"#,
+                pinned: 0,
+                favorite: 0,
+                sort_order: 40,
+            },
+            SeedMovie {
+                id: "seed-bitem-dune-1",
+                title: "沙丘",
+                subtitle: "Dune: Part One (2021)",
+                summary: "丹尼斯·维伦纽瓦巨物美学代表作，厄拉科斯星球的权谋与命运启示。",
+                fields_json: r#"{"status":"watched","watch_count":2,"rating":5,"genres":["科幻","剧情"],"watched_date":"2026-02-10","director_year":"丹尼斯·维伦纽瓦 / 2021","review":"IMAX 视听沉浸感极强，构图与低频声场极具压迫感。"}"#,
+                tags_json: r#"["硬核科幻","巨物美学","IMAX"]"#,
+                pinned: 0,
+                favorite: 1,
+                sort_order: 50,
+            },
+            SeedMovie {
+                id: "seed-bitem-dune-2",
+                title: "沙丘 2",
+                subtitle: "Dune: Part Two (2024)",
+                summary: "保罗融入弗雷曼人骑乘沙虫崛起，宗教预言与权力代价的宏大变奏。",
+                fields_json: r#"{"status":"wishlist","watch_count":0,"rating":5,"genres":["科幻","动作"],"director_year":"丹尼斯·维伦纽瓦 / 2024","review":"计划周末二刷 IMAX 厅重点拆解黑白竞技场布光。"}"#,
+                tags_json: r#"["硬核科幻","视觉参考"]"#,
+                pinned: 0,
+                favorite: 0,
+                sort_order: 60,
+            },
+        ];
+
+        for movie in movies {
+            conn.execute(
+                "INSERT INTO custom_board_items (
+                    id, board_id, title, subtitle, summary, cover_media_path,
+                    field_values_json, tags_json, linked_knowledge_ids_json,
+                    pinned, favorite, sort_order, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, '[]', ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    movie.id,
+                    board_id,
+                    movie.title,
+                    movie.subtitle,
+                    movie.summary,
+                    movie.fields_json,
+                    movie.tags_json,
+                    movie.pinned,
+                    movie.favorite,
+                    movie.sort_order,
+                    now,
+                    now,
+                ],
+            )?;
+        }
+
+        // Demo map: Middle-earth recommended watch order
+        let map_id = "seed-bmap-middle-earth";
+        conn.execute(
+            "INSERT INTO custom_board_maps (
+                id, board_id, name, description, direction, viewport_json, sort_order, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, 'LR', NULL, 10, ?5, ?6)",
+            params![
+                map_id,
+                board_id,
+                "中土世界推荐观影路线",
+                "按「先看正传三部曲，再补前传《霍比特人》」组织的系列关系导图，节点状态与主面板实时同步。",
+                now,
+                now,
+            ],
+        )?;
+
+        // Group nodes
+        conn.execute(
+            "INSERT INTO custom_board_map_nodes (
+                id, map_id, node_type, item_id, parent_group_id, label, note_text,
+                color, x, y, width, height, z_index, created_at, updated_at
+            ) VALUES (?1, ?2, 'group', NULL, NULL, ?3, '', ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
+            params![
+                "seed-bnode-grp-trilogy",
+                map_id,
+                "第一阶段：魔戒正传三部曲（推荐先看）",
+                "#6366f1",
+                40.0_f64,
+                40.0_f64,
+                880.0_f64,
+                220.0_f64,
+                now,
+                now,
+            ],
+        )?;
+        conn.execute(
+            "INSERT INTO custom_board_map_nodes (
+                id, map_id, node_type, item_id, parent_group_id, label, note_text,
+                color, x, y, width, height, z_index, created_at, updated_at
+            ) VALUES (?1, ?2, 'group', NULL, NULL, ?3, '', ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
+            params![
+                "seed-bnode-grp-prequel",
+                map_id,
+                "第二阶段：前传扩展补完",
+                "#f59e0b",
+                40.0_f64,
+                310.0_f64,
+                560.0_f64,
+                200.0_f64,
+                now,
+                now,
+            ],
+        )?;
+
+        // Item nodes
+        let item_nodes = [
+            ("seed-bnode-lotr-1", "seed-bitem-lotr-1", "seed-bnode-grp-trilogy", "指环王：护戒使者", 24.0_f64, 64.0_f64),
+            ("seed-bnode-lotr-2", "seed-bitem-lotr-2", "seed-bnode-grp-trilogy", "指环王：双塔奇兵", 314.0_f64, 64.0_f64),
+            ("seed-bnode-lotr-3", "seed-bitem-lotr-3", "seed-bnode-grp-trilogy", "指环王：王者无敌", 604.0_f64, 64.0_f64),
+            ("seed-bnode-hobbit-1", "seed-bitem-hobbit-1", "seed-bnode-grp-prequel", "霍比特人：意外之旅", 24.0_f64, 60.0_f64),
+        ];
+        for (nid, iid, gid, label, x, y) in item_nodes {
+            conn.execute(
+                "INSERT INTO custom_board_map_nodes (
+                    id, map_id, node_type, item_id, parent_group_id, label, note_text,
+                    color, x, y, width, height, z_index, created_at, updated_at
+                ) VALUES (?1, ?2, 'item', ?3, ?4, ?5, '', NULL, ?6, ?7, 250.0, 120.0, 10, ?8, ?9)",
+                params![nid, map_id, iid, gid, label, x, y, now, now],
+            )?;
+        }
+
+        // Note node
+        conn.execute(
+            "INSERT INTO custom_board_map_nodes (
+                id, map_id, node_type, item_id, parent_group_id, label, note_text,
+                color, x, y, width, height, z_index, created_at, updated_at
+            ) VALUES (?1, ?2, 'note', NULL, ?3, ?4, ?5, '#fef3c7', 300.0, 60.0, 230.0, 110.0, 10, ?6, ?7)",
+            params![
+                "seed-bnode-note-tip",
+                map_id,
+                "seed-bnode-grp-prequel",
+                "观影顺序提示",
+                "建议优先观看正传加长版三部曲建立完整世界观，再补前传《霍比特人》收获更多彩蛋呼应。",
+                now,
+                now,
+            ],
+        )?;
+
+        // Typed edges
+        let edges = [
+            ("seed-bedge-1", "seed-bnode-lotr-1", "seed-bnode-lotr-2", "sequel", "续集", 0_i64),
+            ("seed-bedge-2", "seed-bnode-lotr-2", "seed-bnode-lotr-3", "sequel", "终章续集", 0_i64),
+            ("seed-bedge-3", "seed-bnode-lotr-3", "seed-bnode-hobbit-1", "order", "推荐补看顺序", 1_i64),
+            ("seed-bedge-4", "seed-bnode-hobbit-1", "seed-bnode-lotr-1", "prequel", "故事时间线前传", 0_i64),
+        ];
+        for (eid, src, dst, etype, label, animated) in edges {
+            conn.execute(
+                "INSERT INTO custom_board_map_edges (
+                    id, map_id, source_node_id, target_node_id, edge_type, label,
+                    animated, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![eid, map_id, src, dst, etype, label, animated, now, now],
+            )?;
+        }
+
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES (?1, '1', ?2)",
+            params![CUSTOM_BOARDS_SEED_FLAG_KEY, now],
+        )?;
+        Ok(())
+    })();
+
+    match tx_res {
+        Ok(()) => {
+            conn.execute_batch("RELEASE SAVEPOINT origicue_seed_boards_v7;")?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT origicue_seed_boards_v7; RELEASE SAVEPOINT origicue_seed_boards_v7;",
+            );
+            Err(err)
+        }
+    }
 }

@@ -1,7 +1,8 @@
 //! OrigiCue Desktop (Tauri v2) library entrypoint.
 //! Owned by `architect`. Declares all modules, initializes sanitized tracing, AppState,
 //! SQLite versioned schema, Windows tray icon, global shortcut (`Ctrl+Shift+O`), three-window
-//! lifecycle (`main` / `quick` / `dropzone`), signed in-app updater, and registers all 72 IPC commands.
+//! lifecycle (`main` / `quick` / `dropzone`), signed in-app updater, custom boards & series maps,
+//! and registers all 103 IPC commands.
 
 pub mod commands;
 pub mod db;
@@ -414,6 +415,39 @@ pub fn run() {
             commands::updater::install_downloaded_update,
             commands::updater::cancel_update_download,
             commands::updater::skip_update_version,
+            // Custom Boards & Series Maps (`rust-core`)
+            commands::boards::list_board_templates,
+            commands::boards::list_boards,
+            commands::boards::get_board,
+            commands::boards::create_board,
+            commands::boards::update_board,
+            commands::boards::delete_board,
+            commands::boards::export_board,
+            commands::boards::list_board_items,
+            commands::boards::get_board_item,
+            commands::boards::create_board_item,
+            commands::boards::update_board_item,
+            commands::boards::delete_board_item,
+            commands::boards::patch_board_item_field,
+            commands::boards::link_board_item_knowledge,
+            commands::boards::list_board_maps,
+            commands::boards::get_board_map,
+            commands::boards::create_board_map,
+            commands::boards::update_board_map,
+            commands::boards::delete_board_map,
+            commands::boards::upsert_board_map_node,
+            commands::boards::delete_board_map_node,
+            commands::boards::batch_update_board_map_layout,
+            commands::boards::upsert_board_map_edge,
+            commands::boards::delete_board_map_edge,
+            commands::boards::save_board_map_png,
+            // Custom Boards AI Generation (`rust-providers`)
+            commands::board_ai::ai_generate_board_schema,
+            commands::board_ai::ai_generate_board_map,
+            commands::board_ai::cancel_board_ai_generation,
+            commands::board_ai::prepare_clipboard_board_ai_package,
+            commands::board_ai::parse_clipboard_board_ai_response,
+            commands::board_ai::apply_generated_board_map,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OrigiCue Desktop application");

@@ -21,7 +21,8 @@ use std::time::Instant;
 use crate::error::{AppError, AppResult};
 use crate::models::{ProviderKind, ProviderModelListResult, ProviderTestResult};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 
@@ -160,6 +161,36 @@ impl ReverseProvider for CliBridgeProvider {
             let executable = validate_cli_command(ctx.config.cli_command.as_deref())?;
             Err(AppError::feature_disabled(format!(
                 "本地 CLI 桥接（{}）当前为实验性骨架，暂不支持知识库自动整理。请切换内置 Mock、官方 API 或剪贴板桥接模式。",
+                executable
+            )))
+        })
+    }
+
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        _input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            ensure_cli_bridge_enabled(ctx)?;
+            let executable = validate_cli_command(ctx.config.cli_command.as_deref())?;
+            Err(AppError::feature_disabled(format!(
+                "本地 CLI 桥接（{}）当前为实验性骨架，暂不支持 AI 面板结构生成。请切换内置 Mock、官方 API 或剪贴板桥接模式。",
+                executable
+            )))
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        _input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            ensure_cli_bridge_enabled(ctx)?;
+            let executable = validate_cli_command(ctx.config.cli_command.as_deref())?;
+            Err(AppError::feature_disabled(format!(
+                "本地 CLI 桥接（{}）当前为实验性骨架，暂不支持 AI 系列导图生成。请切换内置 Mock、官方 API 或剪贴板桥接模式。",
                 executable
             )))
         })

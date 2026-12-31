@@ -5,6 +5,7 @@ import {
   FolderOpen,
   HardDriveDownload,
   Inbox,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   Monitor,
@@ -44,6 +45,16 @@ const NAV_ITEMS = [
     description: "图片 / 视频提示词反推",
     icon: Wand2,
     testId: "nav-workbench",
+    showInboxBadge: false,
+  },
+  {
+    to: "/boards",
+    end: false,
+    label: "DIY 面板",
+    shortLabel: "DIY 面板",
+    description: "自定义记录与系列导图",
+    icon: LayoutGrid,
+    testId: "nav-boards",
     showInboxBadge: false,
   },
   {
@@ -93,11 +104,11 @@ export function MainLayout() {
     try {
       const next = await toggleUiMode();
       toast({
-        title: next === "minimal" ? "已切换至极简版" : "已切回完整版",
+        title: next === "minimal" ? "已切换至极简版" : "已切回标准版",
         description:
           next === "minimal"
-            ? "专注灵感速记与提示词反推，可随时按 Ctrl+Shift+M 或点右上角返回完整版。"
-            : "已恢复完整侧边栏、分类标签树、项目库与高级筛选。",
+            ? "专注灵感速记与提示词反推，可随时按 Ctrl+Shift+M 或点左上角切回标准版。"
+            : "已恢复标准侧边栏、分类标签树、项目库与高级筛选。",
         variant: "success",
       });
     } catch (err) {
@@ -180,8 +191,72 @@ export function MainLayout() {
         ? "浅色"
         : "跟随系统";
 
+  const brandHeader = (
+    <div
+      data-testid="brand-header"
+      className="flex h-14 w-60 shrink-0 items-center justify-between gap-1.5 px-3"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+          <Sparkles className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1">
+            <span className="truncate text-[13px] font-semibold tracking-tight">
+              {APP_NAME}
+            </span>
+            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+              {APP_ZH_NAME}
+            </span>
+          </div>
+          <p className="truncate text-[10px] leading-tight text-muted-foreground">
+            个人灵感与知识库
+          </p>
+        </div>
+      </div>
+
+      <Button
+        type="button"
+        variant={isMinimal ? "secondary" : "outline"}
+        size="sm"
+        disabled={switchingMode}
+        onClick={() => void handleToggleUiMode()}
+        data-testid="toggle-ui-mode-btn"
+        title={
+          isMinimal
+            ? "切换至标准版 (Ctrl+Shift+M)"
+            : "切换至极简版 (Ctrl+Shift+M)"
+        }
+        aria-label={isMinimal ? "切换至标准版" : "切换至极简版"}
+        className={cn(
+          "h-7 shrink-0 gap-1 px-2 text-[11px] font-medium",
+          isMinimal &&
+            "border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15"
+        )}
+      >
+        {isMinimal ? (
+          <>
+            <Maximize2 className="h-3 w-3" />
+            <span>标准版</span>
+          </>
+        ) : (
+          <>
+            <Minimize2 className="h-3 w-3" />
+            <span>极简版</span>
+          </>
+        )}
+      </Button>
+    </div>
+  );
+
   if (isMinimal) {
-    const primaryMinimalNav = NAV_ITEMS.slice(0, 2);
+    const MINIMAL_PRIMARY_TEST_IDS = new Set([
+      "nav-knowledge",
+      "nav-workbench",
+    ]);
+    const primaryMinimalNav = NAV_ITEMS.filter((item) =>
+      MINIMAL_PRIMARY_TEST_IDS.has(item.testId)
+    );
     return (
       <div
         data-testid="main-layout"
@@ -190,23 +265,10 @@ export function MainLayout() {
         {/* Minimal Slim Top Navigation Bar */}
         <header
           data-testid="minimal-layout"
-          className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/80 bg-card/85 px-4 backdrop-blur"
+          className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/80 bg-card/85 pr-4 backdrop-blur"
         >
-          {/* Compact Brand */}
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <Sparkles className="h-3.5 w-3.5" />
-            </div>
-            <span className="truncate text-sm font-semibold tracking-tight">
-              {APP_NAME}
-            </span>
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              {APP_ZH_NAME}
-            </span>
-            <Badge variant="accent" className="px-1.5 py-0 text-[10px]">
-              极简版
-            </Badge>
-          </div>
+          {/* Unified Brand Header + Mode Toggle (exact same top-left coordinates as Standard Mode) */}
+          {brandHeader}
 
           {/* Center Focused Segmented Switcher */}
           <nav
@@ -246,8 +308,8 @@ export function MainLayout() {
             })}
           </nav>
 
-          {/* Right Compact Controls + Return to Standard Mode */}
-          <div className="flex shrink-0 items-center gap-1">
+          {/* Right Compact Controls */}
+          <div className="flex shrink-0 items-center justify-end gap-1 md:w-60">
             <NavLink
               to="/projects"
               data-testid="nav-projects"
@@ -306,20 +368,6 @@ export function MainLayout() {
             >
               <ThemeIcon className="h-3.5 w-3.5" />
             </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={switchingMode}
-              onClick={() => void handleToggleUiMode()}
-              data-testid="toggle-ui-mode-btn"
-              title="切换回完整版工作台 (Ctrl+Shift+M)"
-              className="ml-1 h-8 gap-1.5 px-2.5 text-xs"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span>返回完整版</span>
-            </Button>
           </div>
         </header>
 
@@ -341,25 +389,8 @@ export function MainLayout() {
     >
       {/* Left Desktop Sidebar (Standard Mode) */}
       <aside className="flex w-60 shrink-0 flex-col border-r border-border/80 bg-card/60">
-        {/* Brand Header */}
-        <div className="flex items-center gap-2.5 px-4 py-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Sparkles className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold tracking-tight">
-                {APP_NAME}
-              </span>
-              <span className="text-xs font-medium text-muted-foreground">
-                {APP_ZH_NAME}
-              </span>
-            </div>
-            <p className="truncate text-[11px] text-muted-foreground">
-              个人灵感与知识库
-            </p>
-          </div>
-        </div>
+        {/* Unified Brand Header + Mode Toggle */}
+        {brandHeader}
 
         <Separator />
 
@@ -426,25 +457,6 @@ export function MainLayout() {
               </span>
             </button>
           )}
-
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={switchingMode}
-            onClick={() => void handleToggleUiMode()}
-            data-testid="toggle-ui-mode-btn"
-            className="w-full justify-between text-xs"
-            title="切换至专注极简版 (Ctrl+Shift+M)"
-          >
-            <span className="flex items-center gap-1.5">
-              <Minimize2 className="h-3.5 w-3.5 text-muted-foreground" />
-              切换极简版
-            </span>
-            <kbd className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              Ctrl+Shift+M
-            </kbd>
-          </Button>
 
           <Button
             type="button"

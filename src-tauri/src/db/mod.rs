@@ -1,6 +1,7 @@
 //! SQLite schema initialization, versioned migrations, seed data, and repository helpers.
 //! Owned by `rust-core`.
 
+pub mod boards_repo;
 pub mod knowledge_repo;
 pub mod migrations;
 pub mod projects_repo;
@@ -14,9 +15,19 @@ use uuid::Uuid;
 
 use crate::error::AppResult;
 use crate::models::{
+    BoardMapDirection, BoardMapEdgeType, BoardMapNodeType, BoardTemplateId, BoardViewMode,
     KnowledgeCaptureSource, KnowledgeItemKind, KnowledgeItemStatus, MediaKind, ProjectCategory,
     ProjectLicense, ProjectVisibility, PromptModality, PromptSourceType, ProviderKind, StyleBias,
     ThemeMode, UiMode,
+};
+
+pub use boards_repo::{
+    apply_generated_board_map, batch_update_board_map_layout, builtin_board_templates,
+    create_board, create_board_item, create_board_map, delete_board, delete_board_item,
+    delete_board_map, delete_board_map_edge, delete_board_map_node, get_board, get_board_item,
+    get_board_map, link_board_item_knowledge, list_board_items, list_board_maps, list_boards,
+    load_board_export_bundle, patch_board_item_field, update_board, update_board_item,
+    update_board_map, upsert_board_map_edge, upsert_board_map_node,
 };
 
 pub use knowledge_repo::{
@@ -45,8 +56,9 @@ pub use settings_repo::{
     validate_settings_update_endpoint_url,
 };
 
-/// Initializes SQLite pragmas, runs versioned migrations (v1 -> v5), and seeds default
-/// `app_settings`, 6 built-in providers, 7 starter knowledge categories, and starter projects.
+/// Initializes SQLite pragmas, runs versioned migrations (v1 -> v7), and seeds default
+/// `app_settings`, 6 built-in providers, 7 starter knowledge categories, starter projects,
+/// and 1 demo custom board (first launch only).
 pub fn init_database(conn: &Connection) -> AppResult<()> {
     migrations::run_migrations(conn)?;
     seed::seed_defaults(conn)?;
@@ -328,5 +340,94 @@ pub(crate) fn parse_knowledge_capture_source(raw: &str) -> KnowledgeCaptureSourc
         "reverse_result" => KnowledgeCaptureSource::ReverseResult,
         "browser_extension" => KnowledgeCaptureSource::BrowserExtension,
         _ => KnowledgeCaptureSource::MainBar,
+    }
+}
+
+pub(crate) fn board_template_id_to_str(val: BoardTemplateId) -> &'static str {
+    match val {
+        BoardTemplateId::Movies => "movies",
+        BoardTemplateId::Anime => "anime",
+        BoardTemplateId::Books => "books",
+        BoardTemplateId::Games => "games",
+        BoardTemplateId::Blank => "blank",
+    }
+}
+
+pub(crate) fn parse_board_template_id(raw: &str) -> Option<BoardTemplateId> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "movies" => Some(BoardTemplateId::Movies),
+        "anime" => Some(BoardTemplateId::Anime),
+        "books" => Some(BoardTemplateId::Books),
+        "games" => Some(BoardTemplateId::Games),
+        "blank" => Some(BoardTemplateId::Blank),
+        _ => None,
+    }
+}
+
+pub(crate) fn board_view_mode_to_str(val: BoardViewMode) -> &'static str {
+    match val {
+        BoardViewMode::Cards => "cards",
+        BoardViewMode::Table => "table",
+        BoardViewMode::Map => "map",
+    }
+}
+
+pub(crate) fn parse_board_view_mode(raw: &str) -> BoardViewMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "table" => BoardViewMode::Table,
+        "map" => BoardViewMode::Map,
+        _ => BoardViewMode::Cards,
+    }
+}
+
+pub(crate) fn board_map_direction_to_str(val: BoardMapDirection) -> &'static str {
+    match val {
+        BoardMapDirection::Lr => "LR",
+        BoardMapDirection::Tb => "TB",
+    }
+}
+
+pub(crate) fn parse_board_map_direction(raw: &str) -> BoardMapDirection {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "TB" => BoardMapDirection::Tb,
+        _ => BoardMapDirection::Lr,
+    }
+}
+
+pub(crate) fn board_map_node_type_to_str(val: BoardMapNodeType) -> &'static str {
+    match val {
+        BoardMapNodeType::Item => "item",
+        BoardMapNodeType::Group => "group",
+        BoardMapNodeType::Note => "note",
+    }
+}
+
+pub(crate) fn parse_board_map_node_type(raw: &str) -> BoardMapNodeType {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "group" => BoardMapNodeType::Group,
+        "note" => BoardMapNodeType::Note,
+        _ => BoardMapNodeType::Item,
+    }
+}
+
+pub(crate) fn board_map_edge_type_to_str(val: BoardMapEdgeType) -> &'static str {
+    match val {
+        BoardMapEdgeType::Sequel => "sequel",
+        BoardMapEdgeType::Prequel => "prequel",
+        BoardMapEdgeType::Spinoff => "spinoff",
+        BoardMapEdgeType::Order => "order",
+        BoardMapEdgeType::Related => "related",
+        BoardMapEdgeType::Custom => "custom",
+    }
+}
+
+pub(crate) fn parse_board_map_edge_type(raw: &str) -> BoardMapEdgeType {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "sequel" => BoardMapEdgeType::Sequel,
+        "prequel" => BoardMapEdgeType::Prequel,
+        "spinoff" => BoardMapEdgeType::Spinoff,
+        "order" => BoardMapEdgeType::Order,
+        "custom" => BoardMapEdgeType::Custom,
+        _ => BoardMapEdgeType::Related,
     }
 }

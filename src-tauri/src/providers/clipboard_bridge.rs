@@ -12,19 +12,26 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    ClipboardBridgePackage, ClipboardBridgeParsePayload, ClipboardBridgePreparePayload,
-    ClipboardOrganizePackage, ClipboardOrganizeParsePayload, ClipboardOrganizePreparePayload,
-    KnowledgeChangeReason, KnowledgeChangedEvent, MediaKind, OrganizeItemOutcome,
-    PromptSourceType, ProviderKind, ProviderModelListResult, ProviderTestResult, ReverseResult,
+    BoardAiTargetKind, ClipboardBoardAiPackage, ClipboardBoardAiParsePayload,
+    ClipboardBoardAiParseResult, ClipboardBoardAiPreparePayload, ClipboardBridgePackage,
+    ClipboardBridgeParsePayload, ClipboardBridgePreparePayload, ClipboardOrganizePackage,
+    ClipboardOrganizeParsePayload, ClipboardOrganizePreparePayload, KnowledgeChangeReason,
+    KnowledgeChangedEvent, ListBoardItemsQuery, MediaKind, OrganizeItemOutcome, PromptSourceType,
+    ProviderKind, ProviderModelListResult, ProviderTestResult, ReverseResult,
     EVENT_KNOWLEDGE_CHANGED, PROVIDER_ID_CLIPBOARD,
 };
 use crate::prompts::{
-    build_clipboard_bridge_instructions, build_clipboard_bridge_prompt,
-    build_clipboard_organize_instructions, build_clipboard_organize_prompt,
+    build_clipboard_board_ai_instructions, build_clipboard_board_map_prompt,
+    build_clipboard_board_schema_prompt, build_clipboard_bridge_instructions,
+    build_clipboard_bridge_prompt, build_clipboard_organize_instructions,
+    build_clipboard_organize_prompt,
 };
-use crate::providers::parser::{parse_organize_output, parse_reverse_output};
+use crate::providers::parser::{
+    parse_board_map_output, parse_board_schema_output, parse_organize_output, parse_reverse_output,
+};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 use crate::state::AppState;
@@ -350,6 +357,159 @@ pub fn parse_clipboard_organize(
     })
 }
 
+/// Builds a copy-ready Clipboard Bridge prompt package for DIY Board Schema or Series Map generation,
+/// optionally writing the prompt text to the system clipboard.
+pub fn prepare_clipboard_board_ai(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    payload: &ClipboardBoardAiPreparePayload,
+) -> AppResult<ClipboardBoardAiPackage> {
+    let prompt = payload.prompt.trim();
+    if prompt.is_empty() {
+        return Err(AppError::validation(
+            "请输入需求描述后再生成剪贴板桥接指令。",
+        ));
+    }
+
+    let prompt_text = match payload.target {
+        BoardAiTargetKind::Schema => build_clipboard_board_schema_prompt(prompt),
+        BoardAiTargetKind::Map => {
+            let board_id = payload
+                .board_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    AppError::validation("生成系列导图剪贴板指令时必须指定目标面板 ID。")
+                })?;
+
+            let (board, existing_items) = state.with_db(|conn| {
+                let board = crate::db::get_board(conn, state, board_id)?;
+                let query = ListBoardItemsQuery {
+                    board_id: board_id.to_string(),
+                    limit: Some(200),
+                    ..Default::default()
+                };
+                let items = crate::db::list_board_items(conn, state, &query)?.items;
+                Ok((board, items))
+            })?;
+
+            build_clipboard_board_map_prompt(&board, &existing_items, prompt)
+        }
+    };
+
+    let instructions = build_clipboard_board_ai_instructions(payload.target);
+    let should_copy = payload.copy_to_clipboard.unwrap_or(true);
+    let mut copied_to_clipboard = false;
+    if should_copy {
+        if let Some(handle) = app {
+            handle
+                .clipboard()
+                .write_text(prompt_text.clone())
+                .map_err(|err| {
+                    AppError::clipboard("写入系统剪贴板失败，请稍后重试或手动复制指令文本。")
+                        .with_details(err.to_string())
+                })?;
+            copied_to_clipboard = true;
+        }
+    }
+
+    Ok(ClipboardBoardAiPackage {
+        target: payload.target,
+        prompt_text,
+        copied_to_clipboard,
+        instructions,
+    })
+}
+
+/// Parses an externally generated JSON reply (from input or system clipboard) into either a
+/// `GeneratedBoardSchema` or `GeneratedBoardMapDraft` preview (never writes directly to SQLite).
+/// On parse failure, returns `ErrorCode::ProviderResponseInvalid` with `raw_output` preserved.
+pub fn parse_clipboard_board_ai(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    payload: &ClipboardBoardAiParsePayload,
+) -> AppResult<ClipboardBoardAiParseResult> {
+    let raw_text = match payload
+        .raw_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(text) => text.to_string(),
+        None => {
+            let handle = app.ok_or_else(|| {
+                AppError::clipboard("未提供待解析文本且当前环境无法读取系统剪贴板。")
+            })?;
+            let clip_text = handle.clipboard().read_text().map_err(|err| {
+                AppError::clipboard("读取系统剪贴板文本失败，请手动粘贴 AI 回复到输入框。")
+                    .with_details(err.to_string())
+            })?;
+            let trimmed = clip_text.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(AppError::clipboard(
+                    "系统剪贴板为空，请先复制 AI 返回的 JSON 回复后再试。",
+                ));
+            }
+            trimmed
+        }
+    };
+
+    match payload.target {
+        BoardAiTargetKind::Schema => {
+            let schema = parse_board_schema_output(&raw_text)?;
+            Ok(ClipboardBoardAiParseResult {
+                target: BoardAiTargetKind::Schema,
+                schema: Some(schema),
+                map_draft: None,
+                notice: Some("已通过剪贴板桥接解析出面板结构，请预览确认后创建面板。".to_string()),
+            })
+        }
+        BoardAiTargetKind::Map => {
+            let (board_fields, existing_items) = match payload
+                .board_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(board_id) => state.with_db(|conn| {
+                    let board = crate::db::get_board(conn, state, board_id)?;
+                    let query = ListBoardItemsQuery {
+                        board_id: board_id.to_string(),
+                        limit: Some(200),
+                        ..Default::default()
+                    };
+                    let items = crate::db::list_board_items(conn, state, &query)?.items;
+                    Ok((board.summary.fields, items))
+                })?,
+                None => (Vec::new(), Vec::new()),
+            };
+
+            let draft = parse_board_map_output(&raw_text, &existing_items, &board_fields)?;
+            let reused_count = draft
+                .items
+                .iter()
+                .filter(|item| item.existing_item_id.is_some())
+                .count();
+            let notice = if reused_count > 0 {
+                format!(
+                    "已通过剪贴板桥接解析出系列导图骨架（自动识别到 {} 个可复用已有条目），请预览确认后应用到画布。",
+                    reused_count
+                )
+            } else {
+                "已通过剪贴板桥接解析出系列导图骨架，请预览确认后应用到画布。".to_string()
+            };
+
+            Ok(ClipboardBoardAiParseResult {
+                target: BoardAiTargetKind::Map,
+                schema: None,
+                map_draft: Some(draft),
+                notice: Some(notice),
+            })
+        }
+    }
+}
+
 impl ReverseProvider for ClipboardBridgeProvider {
     fn kind(&self) -> ProviderKind {
         ProviderKind::ClipboardBridge
@@ -375,6 +535,30 @@ impl ReverseProvider for ClipboardBridgeProvider {
         Box::pin(async move {
             Err(AppError::validation(
                 "剪贴板桥接整理模式需要人工在外部 AI 客户端粘贴指令并复制回复，请使用「复制整理指令」与「粘贴回复并应用」流程。",
+            ))
+        })
+    }
+
+    fn generate_board_schema<'a>(
+        &'a self,
+        _ctx: &'a ProviderCallContext,
+        _input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            Err(AppError::validation(
+                "剪贴板桥接模式需要人工在外部 AI 客户端粘贴指令并复制回复，请点击「复制剪贴板指令」并在获得回复后点击「粘贴并解析预览」。",
+            ))
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        _ctx: &'a ProviderCallContext,
+        _input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            Err(AppError::validation(
+                "剪贴板桥接模式需要人工在外部 AI 客户端粘贴导图指令并复制回复，请点击「复制剪贴板指令」并在获得回复后点击「粘贴并解析预览」。",
             ))
         })
     }

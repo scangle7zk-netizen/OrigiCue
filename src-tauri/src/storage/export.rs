@@ -7,16 +7,19 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use base64::Engine;
 use chrono::Utc;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    ExportFormat, ExportPackage, ExportPackageProject, ExportPackagePrompt, ExportResult,
-    KnowledgeCaptureSource, KnowledgeCategory, KnowledgeItem, KnowledgeItemKind,
-    KnowledgeItemStatus, LinkMetadata, MediaKind, ProjectCategory, ProjectDetail, ProjectLicense,
-    ProjectVisibility, PromptModality, PromptSourceType, PromptVersion,
+    BoardDetail, BoardFieldDef, BoardItem, BoardMapDetail, BoardMapDirection, BoardMapEdgeType,
+    BoardMapNodeType, BoardMapSummary, BoardSummary, ExportFormat, ExportPackage,
+    ExportPackageProject, ExportPackagePrompt, ExportResult, KnowledgeCaptureSource,
+    KnowledgeCategory, KnowledgeItem, KnowledgeItemKind, KnowledgeItemStatus, LinkMetadata,
+    MediaKind, ProjectCategory, ProjectDetail, ProjectLicense, ProjectVisibility, PromptModality,
+    PromptSourceType, PromptVersion, SaveBoardMapPngResult,
 };
 use crate::state::AppState;
 
@@ -1025,5 +1028,628 @@ pub fn export_knowledge_package(
         filename: final_filename,
         written_path: Some(main_file_path.to_string_lossy().into_owned()),
         content,
+    })
+}
+
+// --- Custom Boards & Series Maps Export (Markdown + Mermaid, JSON, PNG) ---
+
+const PNG_MAGIC_BYTES: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+const MAX_BOARD_MAP_PNG_BYTES: usize = 20 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardExportItem {
+    id: String,
+    board_id: String,
+    title: String,
+    subtitle: String,
+    summary: String,
+    cover_media_path: Option<String>,
+    field_values: HashMap<String, serde_json::Value>,
+    tags: Vec<String>,
+    linked_knowledge_ids: Vec<String>,
+    pinned: bool,
+    favorite: bool,
+    sort_order: i32,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardExportMap {
+    map: BoardMapSummary,
+    nodes: Vec<crate::models::BoardMapNode>,
+    edges: Vec<crate::models::BoardMapEdge>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardExportPackage {
+    schema_version: String,
+    exported_at: String,
+    source: String,
+    board: BoardSummary,
+    items: Vec<BoardExportItem>,
+    maps: Vec<BoardExportMap>,
+}
+
+fn board_edge_type_label(edge_type: BoardMapEdgeType) -> &'static str {
+    match edge_type {
+        BoardMapEdgeType::Sequel => "续集",
+        BoardMapEdgeType::Prequel => "前传",
+        BoardMapEdgeType::Spinoff => "外传/衍生",
+        BoardMapEdgeType::Order => "推荐顺序",
+        BoardMapEdgeType::Related => "关联",
+        BoardMapEdgeType::Custom => "自定义",
+    }
+}
+
+fn collect_board_media_paths(items: &[BoardItem]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for item in items {
+        if let Some(ref rel) = item.cover_media_path {
+            if !rel.trim().is_empty() {
+                paths.push(rel.trim().to_string());
+            }
+        }
+    }
+    paths
+}
+
+fn build_board_export_package(
+    board: &BoardDetail,
+    items: &[BoardItem],
+    maps: &[BoardMapDetail],
+    media_map: &HashMap<String, String>,
+    exported_at: &str,
+) -> BoardExportPackage {
+    let export_items = items
+        .iter()
+        .map(|item| {
+            let mapped_cover = item.cover_media_path.as_deref().map(|rel| {
+                media_map
+                    .get(rel.trim())
+                    .cloned()
+                    .unwrap_or_else(|| rel.to_string())
+            });
+            BoardExportItem {
+                id: item.id.clone(),
+                board_id: item.board_id.clone(),
+                title: item.title.clone(),
+                subtitle: item.subtitle.clone(),
+                summary: item.summary.clone(),
+                cover_media_path: mapped_cover,
+                field_values: item.field_values.clone(),
+                tags: item.tags.clone(),
+                linked_knowledge_ids: item.linked_knowledge_ids.clone(),
+                pinned: item.pinned,
+                favorite: item.favorite,
+                sort_order: item.sort_order,
+                created_at: item.created_at.clone(),
+                updated_at: item.updated_at.clone(),
+            }
+        })
+        .collect();
+
+    let export_maps = maps
+        .iter()
+        .map(|m| BoardExportMap {
+            map: m.map.clone(),
+            nodes: m.nodes.clone(),
+            edges: m.edges.clone(),
+        })
+        .collect();
+
+    BoardExportPackage {
+        schema_version: "1.0".to_string(),
+        exported_at: exported_at.to_string(),
+        source: "OrigiCue-Desktop".to_string(),
+        board: board.summary.clone(),
+        items: export_items,
+        maps: export_maps,
+    }
+}
+
+fn format_field_value_md(def: &BoardFieldDef, value: Option<&serde_json::Value>) -> String {
+    let Some(val) = value else {
+        return "—".to_string();
+    };
+    if val.is_null() {
+        return "—".to_string();
+    }
+    match val {
+        serde_json::Value::String(s) => {
+            if let Some(opt) = def.options.iter().find(|o| o.value == *s) {
+                opt.label.clone()
+            } else {
+                s.replace('|', "\\|").replace('\n', " ")
+            }
+        }
+        serde_json::Value::Number(n) => {
+            if let Some(ref unit) = def.counter_unit {
+                format!("{n}{unit}")
+            } else if let Some(max) = def.rating_max {
+                format!("{n}/{max}")
+            } else {
+                n.to_string()
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            let joined: Vec<String> = arr
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(|s| s.replace('|', "\\|"))
+                .collect();
+            if joined.is_empty() {
+                "—".to_string()
+            } else {
+                joined.join(", ")
+            }
+        }
+        serde_json::Value::Bool(b) => if *b { "是" } else { "否" }.to_string(),
+        other => other.to_string().replace('|', "\\|"),
+    }
+}
+
+fn sanitize_mermaid_id(raw: &str, idx: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(36)
+        .collect();
+    if cleaned.is_empty() {
+        format!("N_{idx}")
+    } else {
+        format!("N_{cleaned}")
+    }
+}
+
+fn escape_mermaid_label(raw: &str) -> String {
+    raw.trim()
+        .replace('"', "'")
+        .replace(['\r', '\n'], " ")
+}
+
+/// Renders a portable Markdown document for a custom board including stats summary,
+/// items table, and Mermaid flowcharts for every series map (zero local absolute paths).
+pub fn render_board_markdown(
+    board: &BoardDetail,
+    items: &[BoardItem],
+    maps: &[BoardMapDetail],
+    media_map: &HashMap<String, String>,
+    exported_at: &str,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("# {}\n\n", board.summary.name));
+    if !board.summary.description.trim().is_empty() {
+        out.push_str(&format!("> {}\n\n", board.summary.description.trim()));
+    }
+
+    // Stats summary
+    out.push_str("## 统计概览\n\n");
+    out.push_str(&format!("- **总条目数**: {}\n", items.len()));
+    out.push_str(&format!("- **系列导图数**: {}\n", maps.len()));
+
+    if let Some(status_field) = board.summary.fields.iter().find(|f| f.is_primary_status) {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for item in items {
+            let key = item
+                .field_values
+                .get(&status_field.id)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("__unset__");
+            *counts.entry(key.to_string()).or_insert(0) += 1;
+        }
+        let mut parts = Vec::new();
+        for opt in &status_field.options {
+            let cnt = counts.get(&opt.value).copied().unwrap_or(0);
+            parts.push(format!("{} {}", opt.label, cnt));
+        }
+        if let Some(unset) = counts.get("__unset__") {
+            if *unset > 0 {
+                parts.push(format!("未设置 {unset}"));
+            }
+        }
+        if !parts.is_empty() {
+            out.push_str(&format!(
+                "- **{}分布**: {}\n",
+                status_field.name,
+                parts.join(" / ")
+            ));
+        }
+    }
+
+    if let Some(counter_field) = board.summary.fields.iter().find(|f| f.is_primary_counter) {
+        let total_counter: i64 = items
+            .iter()
+            .filter_map(|item| item.field_values.get(&counter_field.id))
+            .filter_map(serde_json::Value::as_i64)
+            .sum();
+        let unit = counter_field.counter_unit.as_deref().unwrap_or("");
+        out.push_str(&format!(
+            "- **{}累计**: {}{}\n",
+            counter_field.name, total_counter, unit
+        ));
+    }
+    out.push_str(&format!("- **导出时间**: `{exported_at}`\n\n"));
+
+    // Items table
+    out.push_str(&format!("## 条目清单（共 {} 条）\n\n", items.len()));
+    if !items.is_empty() {
+        let table_fields: Vec<&BoardFieldDef> = board
+            .summary
+            .fields
+            .iter()
+            .filter(|f| f.show_on_card)
+            .take(6)
+            .collect();
+
+        out.push_str("| 标题 |");
+        for f in &table_fields {
+            out.push_str(&format!(" {} |", f.name.replace('|', "\\|")));
+        }
+        out.push_str(" 标签 |\n|---|");
+        for _ in &table_fields {
+            out.push_str("---|");
+        }
+        out.push_str("---|\n");
+
+        for item in items {
+            let safe_title = item.title.replace('|', "\\|").replace('\n', " ");
+            out.push_str(&format!("| {safe_title} |"));
+            for f in &table_fields {
+                let cell = format_field_value_md(f, item.field_values.get(&f.id));
+                out.push_str(&format!(" {cell} |"));
+            }
+            let tags_cell = if item.tags.is_empty() {
+                "—".to_string()
+            } else {
+                item.tags.join(", ").replace('|', "\\|")
+            };
+            out.push_str(&format!(" {tags_cell} |\n"));
+        }
+        out.push('\n');
+
+        // Detailed covers / summaries
+        for item in items {
+            let mapped_cover = item.cover_media_path.as_deref().map(|rel| {
+                media_map
+                    .get(rel.trim())
+                    .cloned()
+                    .unwrap_or_else(|| rel.to_string())
+            });
+            if !item.summary.trim().is_empty() || mapped_cover.is_some() {
+                out.push_str(&format!("### {}\n\n", item.title));
+                if !item.subtitle.trim().is_empty() {
+                    out.push_str(&format!("*{}*\n\n", item.subtitle.trim()));
+                }
+                if let Some(cover) = mapped_cover {
+                    out.push_str(&format!("![封面]({cover})\n\n"));
+                }
+                if !item.summary.trim().is_empty() {
+                    out.push_str(&format!("{}\n\n", item.summary.trim()));
+                }
+            }
+        }
+    }
+
+    // Series maps with Mermaid flowcharts
+    if !maps.is_empty() {
+        out.push_str(&format!("## 系列导图（共 {} 张）\n\n", maps.len()));
+        for map_detail in maps {
+            out.push_str(&format!("### {}\n\n", map_detail.map.name));
+            if !map_detail.map.description.trim().is_empty() {
+                out.push_str(&format!("> {}\n\n", map_detail.map.description.trim()));
+            }
+            let dir_str = match map_detail.map.direction {
+                BoardMapDirection::Lr => "LR",
+                BoardMapDirection::Tb => "TB",
+            };
+
+            let mut id_map: HashMap<&str, String> = HashMap::new();
+            let mut label_map: HashMap<&str, String> = HashMap::new();
+            for (idx, node) in map_detail.nodes.iter().enumerate() {
+                let mid = sanitize_mermaid_id(&node.id, idx);
+                let display_label = match node.node_type {
+                    BoardMapNodeType::Item => node
+                        .item_id
+                        .as_deref()
+                        .and_then(|iid| map_detail.items_by_id.get(iid))
+                        .map(|i| i.title.as_str())
+                        .unwrap_or(node.label.as_str()),
+                    BoardMapNodeType::Group | BoardMapNodeType::Note => node.label.as_str(),
+                };
+                id_map.insert(node.id.as_str(), mid);
+                label_map.insert(node.id.as_str(), escape_mermaid_label(display_label));
+            }
+
+            out.push_str(&format!("```mermaid\nflowchart {dir_str}\n"));
+
+            // Subgraphs for group nodes
+            for group in map_detail
+                .nodes
+                .iter()
+                .filter(|n| n.node_type == BoardMapNodeType::Group)
+            {
+                let gid = &id_map[group.id.as_str()];
+                let glabel = &label_map[group.id.as_str()];
+                out.push_str(&format!("  subgraph {gid}[\"{glabel}\"]\n"));
+                for child in map_detail
+                    .nodes
+                    .iter()
+                    .filter(|n| n.parent_group_id.as_deref() == Some(group.id.as_str()))
+                {
+                    let cid = &id_map[child.id.as_str()];
+                    let clabel = &label_map[child.id.as_str()];
+                    if child.node_type == BoardMapNodeType::Note {
+                        out.push_str(&format!("    {cid}(\"{clabel}\")\n"));
+                    } else {
+                        out.push_str(&format!("    {cid}[\"{clabel}\"]\n"));
+                    }
+                }
+                out.push_str("  end\n");
+            }
+
+            // Ungrouped item & note nodes
+            for node in map_detail.nodes.iter().filter(|n| {
+                n.node_type != BoardMapNodeType::Group && n.parent_group_id.is_none()
+            }) {
+                let nid = &id_map[node.id.as_str()];
+                let nlabel = &label_map[node.id.as_str()];
+                if node.node_type == BoardMapNodeType::Note {
+                    out.push_str(&format!("  {nid}(\"{nlabel}\")\n"));
+                } else {
+                    out.push_str(&format!("  {nid}[\"{nlabel}\"]\n"));
+                }
+            }
+
+            // Edges
+            for edge in &map_detail.edges {
+                let Some(src) = id_map.get(edge.source_node_id.as_str()) else {
+                    continue;
+                };
+                let Some(dst) = id_map.get(edge.target_node_id.as_str()) else {
+                    continue;
+                };
+                let edge_text = if edge.label.trim().is_empty() {
+                    board_edge_type_label(edge.edge_type).to_string()
+                } else {
+                    escape_mermaid_label(&edge.label)
+                };
+                out.push_str(&format!("  {src} -->|\"{edge_text}\"| {dst}\n"));
+            }
+            out.push_str("```\n\n");
+
+            if !map_detail.edges.is_empty() {
+                out.push_str("#### 关系清单\n\n| 起点 | 关系 | 终点 |\n|---|---|---|\n");
+                for edge in &map_detail.edges {
+                    let src_name = label_map
+                        .get(edge.source_node_id.as_str())
+                        .map(String::as_str)
+                        .unwrap_or(&edge.source_node_id);
+                    let dst_name = label_map
+                        .get(edge.target_node_id.as_str())
+                        .map(String::as_str)
+                        .unwrap_or(&edge.target_node_id);
+                    let rel_label = if edge.label.trim().is_empty() {
+                        board_edge_type_label(edge.edge_type).to_string()
+                    } else {
+                        format!("{} ({})", board_edge_type_label(edge.edge_type), edge.label.trim())
+                    };
+                    out.push_str(&format!(
+                        "| {} | {} | {} |\n",
+                        src_name.replace('|', "\\|"),
+                        rel_label.replace('|', "\\|"),
+                        dst_name.replace('|', "\\|")
+                    ));
+                }
+                out.push('\n');
+            }
+        }
+    }
+
+    out
+}
+
+/// Exports a custom board (items + maps) as Markdown (with Mermaid flowcharts) or JSON,
+/// bundling referenced cover media into safe relative paths with `create_new(true)`.
+pub fn export_board_package(
+    state: &AppState,
+    board: &BoardDetail,
+    items: &[BoardItem],
+    maps: &[BoardMapDetail],
+    format: ExportFormat,
+    output_path: Option<&str>,
+) -> AppResult<ExportResult> {
+    let safe_stem = sanitize_export_stem(&board.summary.name);
+    let final_stem = if safe_stem == "origicue-project" {
+        format!("board-{}", sanitize_export_stem(&board.summary.id))
+    } else {
+        safe_stem
+    };
+    let ext = match format {
+        ExportFormat::Markdown => "md",
+        ExportFormat::Json => "json",
+    };
+    let filename = format!("{final_stem}.{ext}");
+    let exported_at = Utc::now().to_rfc3339();
+
+    let trimmed_out = output_path.map(str::trim).filter(|s| !s.is_empty());
+    let Some(raw_output) = trimmed_out else {
+        let empty_map = HashMap::new();
+        let content = match format {
+            ExportFormat::Markdown => {
+                render_board_markdown(board, items, maps, &empty_map, &exported_at)
+            }
+            ExportFormat::Json => {
+                let pkg =
+                    build_board_export_package(board, items, maps, &empty_map, &exported_at);
+                serde_json::to_string_pretty(&pkg)?
+            }
+        };
+        return Ok(ExportResult {
+            format,
+            filename,
+            written_path: None,
+            content,
+        });
+    };
+
+    let target_path = validate_export_output_path(raw_output)?;
+    let media_sources = collect_board_media_paths(items);
+
+    let (main_file_path, media_map) = if is_explicit_export_file(&target_path) {
+        reject_if_symlink(&target_path)?;
+        if target_path.exists() {
+            return Err(AppError::conflict(
+                "目标导出文件已存在，为避免覆盖现有数据请更换文件名或选择目录。",
+            ));
+        }
+        let parent = target_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| AppError::validation("导出文件路径缺少有效的父目录。"))?;
+        reject_if_symlink(parent)?;
+        if !parent.exists() || !parent.is_dir() {
+            return Err(AppError::not_found("导出文件的父目录不存在。"));
+        }
+
+        let canonical_parent =
+            strip_windows_verbatim_prefix(fs::canonicalize(parent).map_err(|err| {
+                AppError::storage("无法访问导出文件的父目录。").with_details(err.to_string())
+            })?);
+        let file_name = target_path
+            .file_name()
+            .ok_or_else(|| AppError::validation("导出路径缺少有效文件名。"))?;
+        let safe_target_file = canonical_parent.join(file_name);
+        reject_if_symlink(&safe_target_file)?;
+
+        let file_stem = target_path
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&final_stem);
+        let sibling_media_dir = canonical_parent.join(format!("{file_stem}_media"));
+        reject_if_symlink(&sibling_media_dir)?;
+        let map = copy_referenced_media(state, &sibling_media_dir, &media_sources)?;
+        let adjusted_map: HashMap<String, String> = map
+            .into_iter()
+            .map(|(k, v)| {
+                let rel_name = v.strip_prefix("media/").unwrap_or(&v);
+                (k, format!("{file_stem}_media/{rel_name}"))
+            })
+            .collect();
+        (safe_target_file, adjusted_map)
+    } else {
+        let export_folder = create_unique_export_folder(&target_path, &final_stem)?;
+        let media_subdir = export_folder.join("media");
+        let map = copy_referenced_media(state, &media_subdir, &media_sources)?;
+        (export_folder.join(&filename), map)
+    };
+
+    let content = match format {
+        ExportFormat::Markdown => {
+            render_board_markdown(board, items, maps, &media_map, &exported_at)
+        }
+        ExportFormat::Json => {
+            let pkg = build_board_export_package(board, items, maps, &media_map, &exported_at);
+            serde_json::to_string_pretty(&pkg)?
+        }
+    };
+
+    write_new_file_no_overwrite(&main_file_path, content.as_bytes())?;
+
+    let final_filename = main_file_path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or(&filename)
+        .to_string();
+
+    Ok(ExportResult {
+        format,
+        filename: final_filename,
+        written_path: Some(main_file_path.to_string_lossy().into_owned()),
+        content,
+    })
+}
+
+/// Decodes a base64 PNG string, strictly verifies the PNG magic header (`\x89PNG\r\n\x1a\n`),
+/// enforces the 20 MiB size ceiling, blocks traversal/device prefixes/symlinks, and writes
+/// the PNG using `OpenOptions::create_new(true)` (never overwriting existing files).
+pub fn save_board_map_png_file(
+    png_base64: &str,
+    output_path: &str,
+) -> AppResult<SaveBoardMapPngResult> {
+    let trimmed_b64 = png_base64.trim();
+    if trimmed_b64.is_empty() {
+        return Err(AppError::validation("导出的 PNG 图片内容不能为空。"));
+    }
+
+    let raw_payload = if let Some(rest) = trimmed_b64.strip_prefix("data:image/png;base64,") {
+        rest.trim()
+    } else if trimmed_b64.starts_with("data:") {
+        return Err(AppError::validation("仅支持 image/png 格式的 Base64 图片数据。"));
+    } else {
+        trimmed_b64
+    };
+
+    // Quick pre-decode ceiling check (base64 expands 3 bytes -> 4 chars)
+    let max_b64_len = (MAX_BOARD_MAP_PNG_BYTES / 3 + 2) * 4 + 1024;
+    if raw_payload.len() > max_b64_len {
+        return Err(AppError::validation("导出的 PNG 图片体积超过 20MB 上限。"));
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw_payload)
+        .map_err(|_| AppError::validation("PNG Base64 解码失败，请重试导出。"))?;
+
+    if bytes.is_empty() {
+        return Err(AppError::validation("解码后的 PNG 图片内容为空。"));
+    }
+    if bytes.len() > MAX_BOARD_MAP_PNG_BYTES {
+        return Err(AppError::validation("导出的 PNG 图片体积超过 20MB 上限。"));
+    }
+    if !bytes.starts_with(PNG_MAGIC_BYTES) {
+        return Err(AppError::validation(
+            "图片数据校验失败：不是合法的 PNG 文件（魔数不匹配）。",
+        ));
+    }
+
+    let target_path = validate_export_output_path(output_path)?;
+    reject_if_symlink(&target_path)?;
+
+    let ext_ok = target_path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if !ext_ok {
+        return Err(AppError::validation("导图图片保存路径必须以 .png 结尾。"));
+    }
+
+    let parent = target_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| AppError::validation("保存路径缺少有效的父目录。"))?;
+    reject_if_symlink(parent)?;
+    if !parent.exists() || !parent.is_dir() {
+        return Err(AppError::not_found("目标保存目录不存在。"));
+    }
+
+    let canonical_parent =
+        strip_windows_verbatim_prefix(fs::canonicalize(parent).map_err(|err| {
+            AppError::storage("无法访问目标保存目录。").with_details(err.to_string())
+        })?);
+    let file_name = target_path
+        .file_name()
+        .ok_or_else(|| AppError::validation("保存路径缺少有效文件名。"))?;
+    let safe_target = canonical_parent.join(file_name);
+    reject_if_symlink(&safe_target)?;
+
+    write_new_file_no_overwrite(&safe_target, &bytes)?;
+
+    Ok(SaveBoardMapPngResult {
+        written_path: safe_target.to_string_lossy().into_owned(),
+        size_bytes: bytes.len() as u64,
     })
 }

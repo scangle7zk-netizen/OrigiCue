@@ -2,11 +2,31 @@
 // Strictly aligned with `docs/ipc-contract.md` and `src-tauri/src/error.rs`.
 
 import type {
+  AiGenerateBoardMapOutcome,
+  AiGenerateBoardMapRequest,
+  AiGenerateBoardSchemaOutcome,
+  AiGenerateBoardSchemaRequest,
   AppInfo,
   AppSettings,
+  ApplyGeneratedBoardMapPayload,
   BatchOrganizeKnowledgeRequest,
   BatchOrganizeResult,
+  BatchUpdateBoardMapLayoutPayload,
   BatchUpdateKnowledgePayload,
+  BoardAiTargetKind,
+  BoardDetail,
+  BoardItem,
+  BoardItemListResult,
+  BoardMapDetail,
+  BoardMapEdge,
+  BoardMapNode,
+  BoardMapSummary,
+  BoardSummary,
+  BoardTemplate,
+  ClipboardBoardAiPackage,
+  ClipboardBoardAiParsePayload,
+  ClipboardBoardAiParseResult,
+  ClipboardBoardAiPreparePayload,
   ClipboardBridgePackage,
   ClipboardBridgeParsePayload,
   ClipboardBridgePreparePayload,
@@ -14,11 +34,15 @@ import type {
   ClipboardOrganizePackage,
   ClipboardOrganizeParsePayload,
   ClipboardOrganizePreparePayload,
+  CreateBoardItemPayload,
+  CreateBoardMapPayload,
+  CreateBoardPayload,
   CreateKnowledgeItemPayload,
   CreateProjectPayload,
   CreatePromptPayload,
   CreatePromptVersionPayload,
   DataDirSubpath,
+  ExportBoardPayload,
   ExportKnowledgePayload,
   ExportProjectPayload,
   ExportResult,
@@ -31,12 +55,16 @@ import type {
   KnowledgeListResult,
   KnowledgeQuery,
   KnowledgeTag,
+  LinkBoardItemKnowledgePayload,
   LinkMetadata,
+  ListBoardItemsQuery,
+  ListBoardsQuery,
   ListProjectsQuery,
   ListPromptsQuery,
   MediaInfo,
   OrganizeItemOutcome,
   OrganizeKnowledgeRequest,
+  PatchBoardItemFieldPayload,
   PreprocessVideoPayload,
   ProjectDetail,
   ProjectSummary,
@@ -51,11 +79,16 @@ import type {
   ReverseRequest,
   ReverseResult,
   RollbackPromptVersionPayload,
+  SaveBoardMapPngPayload,
+  SaveBoardMapPngResult,
   SaveKnowledgeToProjectPayload,
   SaveReverseToKnowledgePayload,
   SaveReverseToProjectPayload,
   ThemeMode,
   UiMode,
+  UpdateBoardItemPayload,
+  UpdateBoardMapPayload,
+  UpdateBoardPayload,
   UpdateCheckResult,
   UpdateKnowledgeItemPayload,
   UpdateProgressStage,
@@ -63,6 +96,8 @@ import type {
   UpdatePromptPayload,
   UpdateReadyInfo,
   UpdateSettingsPayload,
+  UpsertBoardMapEdgePayload,
+  UpsertBoardMapNodePayload,
   UpsertKnowledgeCategoryPayload,
   UpsertProviderPayload,
   VideoPreprocessResult,
@@ -205,6 +240,43 @@ export const IPC_COMMANDS = {
   INSTALL_DOWNLOADED_UPDATE: "install_downloaded_update",
   CANCEL_UPDATE_DOWNLOAD: "cancel_update_download",
   SKIP_UPDATE_VERSION: "skip_update_version",
+
+  // Custom Boards & Series Maps (V1)
+  LIST_BOARD_TEMPLATES: "list_board_templates",
+  LIST_BOARDS: "list_boards",
+  GET_BOARD: "get_board",
+  CREATE_BOARD: "create_board",
+  UPDATE_BOARD: "update_board",
+  DELETE_BOARD: "delete_board",
+  EXPORT_BOARD: "export_board",
+
+  LIST_BOARD_ITEMS: "list_board_items",
+  GET_BOARD_ITEM: "get_board_item",
+  CREATE_BOARD_ITEM: "create_board_item",
+  UPDATE_BOARD_ITEM: "update_board_item",
+  DELETE_BOARD_ITEM: "delete_board_item",
+  PATCH_BOARD_ITEM_FIELD: "patch_board_item_field",
+  LINK_BOARD_ITEM_KNOWLEDGE: "link_board_item_knowledge",
+
+  LIST_BOARD_MAPS: "list_board_maps",
+  GET_BOARD_MAP: "get_board_map",
+  CREATE_BOARD_MAP: "create_board_map",
+  UPDATE_BOARD_MAP: "update_board_map",
+  DELETE_BOARD_MAP: "delete_board_map",
+  UPSERT_BOARD_MAP_NODE: "upsert_board_map_node",
+  DELETE_BOARD_MAP_NODE: "delete_board_map_node",
+  BATCH_UPDATE_BOARD_MAP_LAYOUT: "batch_update_board_map_layout",
+  UPSERT_BOARD_MAP_EDGE: "upsert_board_map_edge",
+  DELETE_BOARD_MAP_EDGE: "delete_board_map_edge",
+  SAVE_BOARD_MAP_PNG: "save_board_map_png",
+
+  // Custom Boards AI Generation (Manual Trigger + Clipboard Bridge)
+  AI_GENERATE_BOARD_SCHEMA: "ai_generate_board_schema",
+  AI_GENERATE_BOARD_MAP: "ai_generate_board_map",
+  CANCEL_BOARD_AI_GENERATION: "cancel_board_ai_generation",
+  PREPARE_CLIPBOARD_BOARD_AI_PACKAGE: "prepare_clipboard_board_ai_package",
+  PARSE_CLIPBOARD_BOARD_AI_RESPONSE: "parse_clipboard_board_ai_response",
+  APPLY_GENERATED_BOARD_MAP: "apply_generated_board_map",
 } as const;
 
 export type IpcCommandName = (typeof IPC_COMMANDS)[keyof typeof IPC_COMMANDS];
@@ -221,6 +293,8 @@ export const IPC_EVENTS = {
   KNOWLEDGE_CHANGED: "origicue://knowledge-changed",
   DROPZONE_CAPTURED: "origicue://dropzone-captured",
   UPDATE_PROGRESS: "origicue://update-progress",
+  BOARD_CHANGED: "origicue://board-changed",
+  BOARD_AI_PROGRESS: "origicue://board-ai-progress",
 } as const;
 
 export type IpcEventName = (typeof IPC_EVENTS)[keyof typeof IPC_EVENTS];
@@ -333,6 +407,43 @@ export interface UpdateProgressEvent {
   message: string;
 }
 
+export type BoardChangeReason =
+  | "board_created"
+  | "board_updated"
+  | "board_deleted"
+  | "item_created"
+  | "item_updated"
+  | "item_field_patched"
+  | "item_deleted"
+  | "map_created"
+  | "map_updated"
+  | "map_deleted"
+  | "map_layout_updated"
+  | "map_applied";
+
+export interface BoardChangedEvent {
+  reason: BoardChangeReason;
+  boardId: string;
+  itemIds: string[];
+  mapId: string | null;
+}
+
+export type BoardAiProgressStage =
+  | "preparing"
+  | "calling_provider"
+  | "parsing_output"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export interface BoardAiProgressEvent {
+  requestId: string;
+  target: BoardAiTargetKind;
+  stage: BoardAiProgressStage;
+  progress: number;
+  message: string;
+}
+
 export interface IpcEventMap {
   [IPC_EVENTS.MEDIA_PROGRESS]: MediaProgressEvent;
   [IPC_EVENTS.REVERSE_PROGRESS]: ReverseProgressEvent;
@@ -343,6 +454,8 @@ export interface IpcEventMap {
   [IPC_EVENTS.KNOWLEDGE_CHANGED]: KnowledgeChangedEvent;
   [IPC_EVENTS.DROPZONE_CAPTURED]: DropzoneCapturedEvent;
   [IPC_EVENTS.UPDATE_PROGRESS]: UpdateProgressEvent;
+  [IPC_EVENTS.BOARD_CHANGED]: BoardChangedEvent;
+  [IPC_EVENTS.BOARD_AI_PROGRESS]: BoardAiProgressEvent;
 }
 
 // --- Typed Command Args & Return Map ---
@@ -646,6 +759,136 @@ export interface IpcCommandMap {
   [IPC_COMMANDS.SKIP_UPDATE_VERSION]: {
     args: { version?: string | null };
     result: AppSettings;
+  };
+
+  // Custom Boards & Series Maps
+  [IPC_COMMANDS.LIST_BOARD_TEMPLATES]: {
+    args: undefined;
+    result: BoardTemplate[];
+  };
+  [IPC_COMMANDS.LIST_BOARDS]: {
+    args: { query?: ListBoardsQuery };
+    result: BoardSummary[];
+  };
+  [IPC_COMMANDS.GET_BOARD]: {
+    args: { id: string };
+    result: BoardDetail;
+  };
+  [IPC_COMMANDS.CREATE_BOARD]: {
+    args: { payload: CreateBoardPayload };
+    result: BoardDetail;
+  };
+  [IPC_COMMANDS.UPDATE_BOARD]: {
+    args: { id: string; payload: UpdateBoardPayload };
+    result: BoardDetail;
+  };
+  [IPC_COMMANDS.DELETE_BOARD]: {
+    args: { id: string };
+    result: void;
+  };
+  [IPC_COMMANDS.EXPORT_BOARD]: {
+    args: { payload: ExportBoardPayload };
+    result: ExportResult;
+  };
+
+  [IPC_COMMANDS.LIST_BOARD_ITEMS]: {
+    args: { query: ListBoardItemsQuery };
+    result: BoardItemListResult;
+  };
+  [IPC_COMMANDS.GET_BOARD_ITEM]: {
+    args: { id: string };
+    result: BoardItem;
+  };
+  [IPC_COMMANDS.CREATE_BOARD_ITEM]: {
+    args: { payload: CreateBoardItemPayload };
+    result: BoardItem;
+  };
+  [IPC_COMMANDS.UPDATE_BOARD_ITEM]: {
+    args: { id: string; payload: UpdateBoardItemPayload };
+    result: BoardItem;
+  };
+  [IPC_COMMANDS.DELETE_BOARD_ITEM]: {
+    args: { id: string };
+    result: void;
+  };
+  [IPC_COMMANDS.PATCH_BOARD_ITEM_FIELD]: {
+    args: { payload: PatchBoardItemFieldPayload };
+    result: BoardItem;
+  };
+  [IPC_COMMANDS.LINK_BOARD_ITEM_KNOWLEDGE]: {
+    args: { payload: LinkBoardItemKnowledgePayload };
+    result: BoardItem;
+  };
+
+  [IPC_COMMANDS.LIST_BOARD_MAPS]: {
+    args: { boardId: string };
+    result: BoardMapSummary[];
+  };
+  [IPC_COMMANDS.GET_BOARD_MAP]: {
+    args: { mapId: string };
+    result: BoardMapDetail;
+  };
+  [IPC_COMMANDS.CREATE_BOARD_MAP]: {
+    args: { payload: CreateBoardMapPayload };
+    result: BoardMapDetail;
+  };
+  [IPC_COMMANDS.UPDATE_BOARD_MAP]: {
+    args: { mapId: string; payload: UpdateBoardMapPayload };
+    result: BoardMapDetail;
+  };
+  [IPC_COMMANDS.DELETE_BOARD_MAP]: {
+    args: { mapId: string };
+    result: void;
+  };
+  [IPC_COMMANDS.UPSERT_BOARD_MAP_NODE]: {
+    args: { payload: UpsertBoardMapNodePayload };
+    result: BoardMapNode;
+  };
+  [IPC_COMMANDS.DELETE_BOARD_MAP_NODE]: {
+    args: { nodeId: string };
+    result: void;
+  };
+  [IPC_COMMANDS.BATCH_UPDATE_BOARD_MAP_LAYOUT]: {
+    args: { payload: BatchUpdateBoardMapLayoutPayload };
+    result: BoardMapDetail;
+  };
+  [IPC_COMMANDS.UPSERT_BOARD_MAP_EDGE]: {
+    args: { payload: UpsertBoardMapEdgePayload };
+    result: BoardMapEdge;
+  };
+  [IPC_COMMANDS.DELETE_BOARD_MAP_EDGE]: {
+    args: { edgeId: string };
+    result: void;
+  };
+  [IPC_COMMANDS.SAVE_BOARD_MAP_PNG]: {
+    args: { payload: SaveBoardMapPngPayload };
+    result: SaveBoardMapPngResult;
+  };
+
+  // Custom Boards AI Generation
+  [IPC_COMMANDS.AI_GENERATE_BOARD_SCHEMA]: {
+    args: { payload: AiGenerateBoardSchemaRequest };
+    result: AiGenerateBoardSchemaOutcome;
+  };
+  [IPC_COMMANDS.AI_GENERATE_BOARD_MAP]: {
+    args: { payload: AiGenerateBoardMapRequest };
+    result: AiGenerateBoardMapOutcome;
+  };
+  [IPC_COMMANDS.CANCEL_BOARD_AI_GENERATION]: {
+    args: { requestId: string };
+    result: boolean;
+  };
+  [IPC_COMMANDS.PREPARE_CLIPBOARD_BOARD_AI_PACKAGE]: {
+    args: { payload: ClipboardBoardAiPreparePayload };
+    result: ClipboardBoardAiPackage;
+  };
+  [IPC_COMMANDS.PARSE_CLIPBOARD_BOARD_AI_RESPONSE]: {
+    args: { payload: ClipboardBoardAiParsePayload };
+    result: ClipboardBoardAiParseResult;
+  };
+  [IPC_COMMANDS.APPLY_GENERATED_BOARD_MAP]: {
+    args: { payload: ApplyGeneratedBoardMapPayload };
+    result: BoardMapDetail;
   };
 }
 

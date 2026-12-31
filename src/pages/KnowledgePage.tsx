@@ -122,8 +122,17 @@ export function KnowledgePage() {
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
 
-  // Selection, active drawer, dialogs & organizing state
+  // Selection, Ctrl rapid/drag-select state, optional quick-manage mode, active drawer, dialogs & organizing state
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [ctrlPressed, setCtrlPressed] = React.useState(false);
+  const [quickManageMode, setQuickManageMode] = React.useState(false);
+  const lastSelectedIdRef = React.useRef<string | null>(null);
+  const dragSelectRef = React.useRef<{
+    active: boolean;
+    mode: "select" | "deselect";
+    visited: Set<string>;
+  }>({ active: false, mode: "select", visited: new Set() });
+  const suppressNextClickRef = React.useRef(false);
   const [activeDetailItem, setActiveDetailItem] =
     React.useState<KnowledgeItem | null>(null);
   const [organizingIds, setOrganizingIds] = React.useState<Set<string>>(
@@ -318,11 +327,285 @@ export function KnowledgePage() {
       ? (categoryMap.get(navSection.categoryId) ?? null)
       : null;
 
-  const toggleSelectItem = (id: string) => {
+  const ctrlDragSelectEnabled = settings.knowledgeCtrlDragSelect ?? true;
+  const shiftRangeSelectEnabled = settings.knowledgeShiftRangeSelect ?? true;
+  const quickTrashVisible = settings.knowledgeQuickTrashVisible ?? false;
+
+  React.useEffect(() => {
+    if (!quickTrashVisible && quickManageMode) {
+      setQuickManageMode(false);
+    }
+  }, [quickTrashVisible, quickManageMode]);
+
+  const quickSelectActive = ctrlPressed || (quickTrashVisible && quickManageMode);
+
+  const isEditableEventTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      target.isContentEditable
+    );
+  };
+
+  // Track Ctrl/Cmd key for rapid/drag multi-select + Ctrl+A select-all + Escape clear + Delete confirm
+  React.useEffect(() => {
+    const noOverlayOpen =
+      !activeDetailItem &&
+      !batchDeleteOpen &&
+      !batchOrganizeOpen &&
+      !categoryDialogOpen &&
+      !tagDialogOpen &&
+      !exportOpen;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.key === "Control" || e.key === "Meta") &&
+        !isEditableEventTarget(e.target)
+      ) {
+        setCtrlPressed(true);
+        return;
+      }
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "a" &&
+        noOverlayOpen &&
+        !isEditableEventTarget(e.target) &&
+        items.length > 0
+      ) {
+        e.preventDefault();
+        setSelectedIds((prev) =>
+          Array.from(new Set([...prev, ...items.map((item) => item.id)]))
+        );
+        return;
+      }
+
+      if (e.key === "Escape" && !isEditableEventTarget(e.target)) {
+        if (noOverlayOpen && (selectedIds.length > 0 || quickManageMode)) {
+          setSelectedIds([]);
+          setQuickManageMode(false);
+        }
+        return;
+      }
+
+      if (
+        e.key === "Delete" &&
+        selectedIds.length > 0 &&
+        !isEditableEventTarget(e.target) &&
+        noOverlayOpen
+      ) {
+        e.preventDefault();
+        setBatchDeleteOpen(true);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") {
+        setCtrlPressed(false);
+      }
+    };
+
+    const onMouseUp = () => {
+      if (dragSelectRef.current.active) {
+        dragSelectRef.current.active = false;
+        dragSelectRef.current.visited.clear();
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    const onWindowBlur = () => {
+      setCtrlPressed(false);
+      dragSelectRef.current.active = false;
+      dragSelectRef.current.visited.clear();
+      suppressNextClickRef.current = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [
+    activeDetailItem,
+    batchDeleteOpen,
+    batchOrganizeOpen,
+    categoryDialogOpen,
+    exportOpen,
+    items,
+    quickManageMode,
+    selectedIds.length,
+    tagDialogOpen,
+  ]);
+
+  const toggleSelectItem = (id: string, event?: React.MouseEvent) => {
+    if (
+      shiftRangeSelectEnabled &&
+      event?.shiftKey &&
+      lastSelectedIdRef.current
+    ) {
+      const anchorIdx = items.findIndex(
+        (item) => item.id === lastSelectedIdRef.current
+      );
+      const targetIdx = items.findIndex((item) => item.id === id);
+      if (anchorIdx !== -1 && targetIdx !== -1) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        const rangeIds = items.slice(start, end + 1).map((item) => item.id);
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+        lastSelectedIdRef.current = id;
+        return;
+      }
+    }
+
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
+    lastSelectedIdRef.current = id;
   };
+
+  const handleCardDragSelectStart = (id: string, event: React.MouseEvent) => {
+    if (!ctrlDragSelectEnabled) return;
+    if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return;
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest("button, a, input, textarea, select")
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    const mode: "select" | "deselect" = selectedIds.includes(id)
+      ? "deselect"
+      : "select";
+    dragSelectRef.current = {
+      active: true,
+      mode,
+      visited: new Set([id]),
+    };
+    suppressNextClickRef.current = true;
+    lastSelectedIdRef.current = id;
+    setSelectedIds((prev) =>
+      mode === "select"
+        ? prev.includes(id)
+          ? prev
+          : [...prev, id]
+        : prev.filter((item) => item !== id)
+    );
+  };
+
+  const handleCardDragSelectEnter = (id: string) => {
+    if (!dragSelectRef.current.active) return;
+    if (dragSelectRef.current.visited.has(id)) return;
+
+    dragSelectRef.current.visited.add(id);
+    lastSelectedIdRef.current = id;
+    const mode = dragSelectRef.current.mode;
+    setSelectedIds((prev) =>
+      mode === "select"
+        ? prev.includes(id)
+          ? prev
+          : [...prev, id]
+        : prev.filter((item) => item !== id)
+    );
+  };
+
+  const shouldSuppressCardClick = () => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return true;
+    }
+    return false;
+  };
+
+  const ctrlSelectionHint = React.useMemo(() => {
+    const parts: string[] = [
+      ctrlDragSelectEnabled
+        ? "按住 Ctrl 单击跳选或按住左键扫选"
+        : "按住 Ctrl 单击跳选",
+    ];
+    if (shiftRangeSelectEnabled) {
+      parts.push("Shift 首尾连选");
+    }
+    parts.push("Ctrl+A 全选");
+    return parts.join(" · ");
+  }, [ctrlDragSelectEnabled, shiftRangeSelectEnabled]);
+
+  const allVisibleSelected =
+    items.length > 0 && items.every((item) => selectedIds.includes(item.id));
+
+  const handleToggleSelectAllVisible = () => {
+    if (items.length === 0) return;
+    if (allVisibleSelected) {
+      const visibleSet = new Set(items.map((item) => item.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedIds((prev) =>
+        Array.from(new Set([...prev, ...items.map((item) => item.id)]))
+      );
+    }
+  };
+
+  const handleQuickTrashClick = () => {
+    if (selectedIds.length > 0) {
+      setBatchDeleteOpen(true);
+      return;
+    }
+    setQuickManageMode((prev) => !prev);
+  };
+
+  const renderQuickTrashButton = (compact = false) => (
+    <Button
+      type="button"
+      size="sm"
+      onClick={handleQuickTrashClick}
+      data-testid="knowledge-quick-trash-btn"
+      title={
+        selectedIds.length > 0
+          ? `删除已选的 ${selectedIds.length} 条灵感（也可按 Delete 键）`
+          : quickManageMode
+            ? "退出快捷多选模式（Esc）"
+            : "快捷管理与删除（点击进入单手多选，或随时按住 Ctrl 勾选/扫选）"
+      }
+      aria-label={
+        selectedIds.length > 0
+          ? `删除已选的 ${selectedIds.length} 条灵感`
+          : quickManageMode
+            ? "退出快捷多选模式"
+            : "快捷批量删除管理"
+      }
+      className={cn(
+        compact ? "h-8" : "h-9",
+        "shrink-0 gap-1.5 border font-medium transition-all",
+        selectedIds.length > 0
+          ? "border-red-600 bg-red-600 px-2.5 text-white shadow-sm shadow-red-600/30 hover:bg-red-700"
+          : quickManageMode
+            ? "border-red-500 bg-red-500/20 px-2.5 text-red-500 ring-1 ring-red-500/50 hover:bg-red-500/30 dark:text-red-400"
+            : "border-red-500/45 bg-red-500/15 px-2.5 text-red-600 hover:border-red-500 hover:bg-red-600 hover:text-white dark:text-red-400 dark:hover:text-white"
+      )}
+    >
+      <Trash2 className="h-4 w-4" />
+      {selectedIds.length > 0 && (
+        <span
+          data-testid="knowledge-quick-trash-count"
+          className="font-mono text-xs font-semibold"
+        >
+          {selectedIds.length}
+        </span>
+      )}
+    </Button>
+  );
 
   const toggleTagFilter = (tagId: string) => {
     setSelectedTagIds((prev) =>
@@ -457,6 +740,7 @@ export function KnowledgePage() {
         delete: true,
       });
       setSelectedIds([]);
+      setQuickManageMode(false);
       setBatchDeleteOpen(false);
       await refreshAllData();
       toast({ title: `已批量删除 ${count} 条灵感`, variant: "success" });
@@ -609,8 +893,77 @@ export function KnowledgePage() {
                   整理待整理
                 </Button>
               )}
+
+              {quickTrashVisible && renderQuickTrashButton(true)}
             </div>
           </div>
+
+          {/* Minimal Multi-Select Action Bar (appears when selected, holding Ctrl, or in quick-manage mode) */}
+          {(selectedIds.length > 0 ||
+            ctrlPressed ||
+            (quickTrashVisible && quickManageMode)) && (
+            <div
+              data-testid="knowledge-selection-bar"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-card/70 px-3 py-1.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedIds.length > 0 ? (
+                  <Badge variant="default" className="gap-1 text-[11px]">
+                    <CheckSquare className="h-3 w-3" />
+                    已选 {selectedIds.length} 条
+                  </Badge>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">
+                    {quickManageMode
+                      ? "快捷多选模式：直接点击卡片即可勾选"
+                      : ctrlSelectionHint}
+                  </span>
+                )}
+              </div>
+
+              {(selectedIds.length > 0 || quickManageMode) && (
+                <div className="flex items-center gap-1.5">
+                  {items.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="knowledge-select-all-btn"
+                      onClick={handleToggleSelectAllVisible}
+                      className="h-7 px-2 text-xs"
+                    >
+                      {allVisibleSelected ? "取消全选" : "全选当前"}
+                    </Button>
+                  )}
+                  {selectedIds.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      data-testid="knowledge-batch-delete-btn"
+                      onClick={() => setBatchDeleteOpen(true)}
+                      className="h-7 gap-1 px-2 text-xs"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      删除
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSelectedIds([]);
+                      setQuickManageMode(false);
+                    }}
+                    className="h-7 px-2 text-xs"
+                  >
+                    {selectedIds.length > 0 ? "取消选择" : "退出"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Focused Vertical Stream */}
           {loading ? (
@@ -659,9 +1012,14 @@ export function KnowledgePage() {
                     viewMode="list"
                     searchQuery={debouncedSearch}
                     selected={selectedIds.includes(item.id)}
+                    quickSelectActive={quickSelectActive}
+                    shiftRangeEnabled={shiftRangeSelectEnabled}
                     organizing={organizingIds.has(item.id)}
                     isClipboardMode={isClipboardOrganizeMode}
                     onToggleSelect={toggleSelectItem}
+                    onDragSelectStart={handleCardDragSelectStart}
+                    onDragSelectEnter={handleCardDragSelectEnter}
+                    shouldSuppressClick={shouldSuppressCardClick}
                     onOpenDetail={setActiveDetailItem}
                     onTogglePin={(it) => void handleTogglePin(it)}
                     onToggleFavorite={(it) => void handleToggleFavorite(it)}
@@ -1103,12 +1461,20 @@ export function KnowledgePage() {
                     <List className="h-3.5 w-3.5" />
                   </button>
                 </div>
+
+                {quickTrashVisible && renderQuickTrashButton(false)}
               </div>
             </div>
 
-            {/* Active Tag Filters or Multi-Select Action Bar */}
-            {(selectedTagIds.length > 0 || selectedIds.length > 0) && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
+            {/* Active Tag Filters, Ctrl Quick-Select Hint, or Multi-Select Action Bar */}
+            {(selectedTagIds.length > 0 ||
+              selectedIds.length > 0 ||
+              ctrlPressed ||
+              (quickTrashVisible && quickManageMode)) && (
+              <div
+                data-testid="knowledge-selection-bar"
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2"
+              >
                 <div className="flex flex-wrap items-center gap-1.5">
                   {selectedTagIds.map((tagId) => {
                     const found = tags.find((t) => t.id === tagId);
@@ -1125,55 +1491,85 @@ export function KnowledgePage() {
                       </Badge>
                     );
                   })}
-                  {selectedIds.length > 0 && (
+                  {selectedIds.length > 0 ? (
                     <Badge variant="default" className="gap-1 text-[11px]">
                       <CheckSquare className="h-3 w-3" />
                       已选 {selectedIds.length} 条
                     </Badge>
+                  ) : (
+                    (ctrlPressed || quickManageMode) && (
+                      <Badge
+                        variant="outline"
+                        className="text-[11px] font-normal text-muted-foreground"
+                      >
+                        {quickManageMode
+                          ? "快捷多选模式：直接点击卡片即可勾选"
+                          : ctrlSelectionHint}
+                      </Badge>
+                    )
                   )}
                 </div>
 
-                {selectedIds.length > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setBatchOrganizeOpen(true)}
-                      className="h-7 gap-1 px-2 text-xs"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      整理已选
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleBatchArchive()}
-                      className="h-7 gap-1 px-2 text-xs"
-                    >
-                      <Archive className="h-3 w-3" />
-                      归档
-                    </Button>
+                {(selectedIds.length > 0 || quickManageMode) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {items.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="knowledge-select-all-btn"
+                        onClick={handleToggleSelectAllVisible}
+                        className="h-7 px-2 text-xs"
+                      >
+                        {allVisibleSelected ? "取消全选" : "全选当前"}
+                      </Button>
+                    )}
+                    {selectedIds.length > 0 && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setBatchOrganizeOpen(true)}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          整理已选
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void handleBatchArchive()}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          <Archive className="h-3 w-3" />
+                          归档
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          data-testid="knowledge-batch-delete-btn"
+                          onClick={() => setBatchDeleteOpen(true)}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          删除
+                        </Button>
+                      </>
+                    )}
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      data-testid="knowledge-batch-delete-btn"
-                      onClick={() => setBatchDeleteOpen(true)}
-                      className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      删除
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setSelectedIds([])}
+                      onClick={() => {
+                        setSelectedIds([]);
+                        setQuickManageMode(false);
+                      }}
                       className="h-7 px-2 text-xs"
                     >
-                      取消选择
+                      {selectedIds.length > 0 ? "取消选择" : "退出管理"}
                     </Button>
                   </div>
                 )}
@@ -1233,9 +1629,14 @@ export function KnowledgePage() {
                     viewMode={viewMode}
                     searchQuery={debouncedSearch}
                     selected={selectedIds.includes(item.id)}
+                    quickSelectActive={quickSelectActive}
+                    shiftRangeEnabled={shiftRangeSelectEnabled}
                     organizing={organizingIds.has(item.id)}
                     isClipboardMode={isClipboardOrganizeMode}
                     onToggleSelect={toggleSelectItem}
+                    onDragSelectStart={handleCardDragSelectStart}
+                    onDragSelectEnter={handleCardDragSelectEnter}
+                    shouldSuppressClick={shouldSuppressCardClick}
                     onOpenDetail={setActiveDetailItem}
                     onTogglePin={(it) => void handleTogglePin(it)}
                     onToggleFavorite={(it) => void handleToggleFavorite(it)}

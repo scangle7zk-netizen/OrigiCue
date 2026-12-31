@@ -23,6 +23,9 @@ use crate::models::{
     MediaKind, ProviderKind, ProviderModelListResult, ProviderTestResult, DEFAULT_GEMINI_MODEL,
 };
 use crate::prompts::{
+    board_map_output_json_schema, board_schema_output_json_schema,
+    build_board_map_system_instruction, build_board_map_user_prompt,
+    build_board_schema_system_instruction, build_board_schema_user_prompt,
     build_organize_system_instruction, build_organize_user_prompt,
     build_refine_system_instruction, build_refine_user_prompt, build_system_instruction,
     build_user_prompt_detailed, organize_output_json_schema, reverse_output_json_schema,
@@ -31,9 +34,12 @@ use crate::providers::http::{
     build_http_client, map_http_status_error, normalize_base_url, read_file_as_base64,
     send_text_with_retry, sleep_with_cancel, DEFAULT_MAX_RETRIES,
 };
-use crate::providers::parser::{parse_organize_output, parse_reverse_output};
+use crate::providers::parser::{
+    parse_board_map_output, parse_board_schema_output, parse_organize_output, parse_reverse_output,
+};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 use crate::state::CancelToken;
@@ -954,6 +960,176 @@ impl ReverseProvider for GeminiProvider {
 
             Ok(ProviderOrganizeOutput {
                 result,
+                model_used: model,
+                notice,
+            })
+        })
+    }
+
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            let api_key = require_api_key(ctx)?;
+            let base_url = resolve_base_url(ctx);
+            let secrets = ctx.secrets_to_redact();
+
+            let requested_model = if input.model.trim().is_empty() {
+                ctx.config.default_model.as_str()
+            } else {
+                input.model.as_str()
+            };
+            let (model, substituted_from) = sanitize_gemini_model(requested_model);
+            let notice = substituted_from.map(|old_model| {
+                format!(
+                    "检测到旧版/已弃用模型「{}」，已自动替换为当前推荐模型「{}」。",
+                    old_model, model
+                )
+            });
+
+            let client = build_http_client(ctx.config.timeout_sec.max(60))?;
+            let system_instruction = build_board_schema_system_instruction(false);
+            let user_text = build_board_schema_user_prompt(&input.prompt);
+
+            let endpoint = format!("{base_url}/v1/interactions");
+            let body = json!({
+                "model": model,
+                "system_instruction": system_instruction,
+                "input": [{ "type": "text", "text": user_text }],
+                "store": false,
+                "automatic_continuation": false,
+                "generation_config": {
+                    "thinking_level": "low"
+                },
+                "response_format": {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": board_schema_output_json_schema()
+                }
+            });
+
+            let resp = send_text_with_retry(
+                || {
+                    client
+                        .post(&endpoint)
+                        .header("x-goog-api-key", api_key)
+                        .header("Api-Revision", GEMINI_API_REVISION)
+                        .header("Content-Type", "application/json")
+                        .json(&body)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "Google Gemini",
+            )
+            .await?;
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "Google Gemini",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_interaction_output_text(&resp.body, &secrets)?;
+            let schema = parse_board_schema_output(&raw_text)
+                .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardSchemaOutput {
+                schema,
+                model_used: model,
+                notice,
+            })
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            let api_key = require_api_key(ctx)?;
+            let base_url = resolve_base_url(ctx);
+            let secrets = ctx.secrets_to_redact();
+
+            let requested_model = if input.model.trim().is_empty() {
+                ctx.config.default_model.as_str()
+            } else {
+                input.model.as_str()
+            };
+            let (model, substituted_from) = sanitize_gemini_model(requested_model);
+            let notice = substituted_from.map(|old_model| {
+                format!(
+                    "检测到旧版/已弃用模型「{}」，已自动替换为当前推荐模型「{}」。",
+                    old_model, model
+                )
+            });
+
+            let client = build_http_client(ctx.config.timeout_sec.max(60))?;
+            let system_instruction = build_board_map_system_instruction(false);
+            let user_text = build_board_map_user_prompt(
+                &input.board,
+                &input.existing_items,
+                &input.prompt,
+            );
+
+            let endpoint = format!("{base_url}/v1/interactions");
+            let body = json!({
+                "model": model,
+                "system_instruction": system_instruction,
+                "input": [{ "type": "text", "text": user_text }],
+                "store": false,
+                "automatic_continuation": false,
+                "generation_config": {
+                    "thinking_level": "low"
+                },
+                "response_format": {
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": board_map_output_json_schema()
+                }
+            });
+
+            let resp = send_text_with_retry(
+                || {
+                    client
+                        .post(&endpoint)
+                        .header("x-goog-api-key", api_key)
+                        .header("Api-Revision", GEMINI_API_REVISION)
+                        .header("Content-Type", "application/json")
+                        .json(&body)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "Google Gemini",
+            )
+            .await?;
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "Google Gemini",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_interaction_output_text(&resp.body, &secrets)?;
+            let draft = parse_board_map_output(
+                &raw_text,
+                &input.existing_items,
+                &input.board.summary.fields,
+            )
+            .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardMapOutput {
+                draft,
                 model_used: model,
                 notice,
             })

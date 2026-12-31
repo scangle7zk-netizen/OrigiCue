@@ -6,6 +6,7 @@ import {
   ClipboardPaste,
   ExternalLink,
   ImagePlus,
+  LayoutGrid,
   Link2,
   Loader2,
   Pin,
@@ -18,6 +19,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import { SaveKnowledgeToBoardDialog } from "@/components/boards/SaveKnowledgeToBoardDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -111,6 +113,7 @@ export function KnowledgeDetailDrawer({
   const [fetchingMeta, setFetchingMeta] = React.useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
+  const [saveToBoardOpen, setSaveToBoardOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (!item) return;
@@ -422,6 +425,18 @@ export function KnowledgeDetailDrawer({
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
                 存入项目
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSaveToBoardOpen(true)}
+                data-testid="knowledge-save-to-board-btn"
+                className="h-8 gap-1.5 text-xs"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                收入 DIY 面板
               </Button>
             </div>
 
@@ -794,6 +809,12 @@ export function KnowledgeDetailDrawer({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* Save to DIY Board Dialog */}
+      <SaveKnowledgeToBoardDialog
+        open={saveToBoardOpen}
+        onOpenChange={setSaveToBoardOpen}
+        knowledgeItem={item}
+      />
     </>
   );
 }

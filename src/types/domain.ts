@@ -240,6 +240,9 @@ export interface AppSettings {
   updateEndpointUrl: string | null;
   skippedUpdateVersion: string | null;
   lastUpdateCheckAt: string | null;
+  knowledgeCtrlDragSelect: boolean;
+  knowledgeShiftRangeSelect: boolean;
+  knowledgeQuickTrashVisible: boolean;
   updatedAt: string;
 }
 
@@ -265,6 +268,9 @@ export interface UpdateSettingsPayload {
   autoCheckUpdates?: boolean;
   updateEndpointUrl?: string | null;
   skippedUpdateVersion?: string | null;
+  knowledgeCtrlDragSelect?: boolean;
+  knowledgeShiftRangeSelect?: boolean;
+  knowledgeQuickTrashVisible?: boolean;
 }
 
 // --- Media & FFmpeg Domain ---
@@ -898,4 +904,467 @@ export interface UpdateReadyInfo {
   pubDate: string | null;
   source: UpdateSourceKind;
   downloadedBytes: number;
+}
+
+// --- Custom Boards & Series Maps Domain (V1) ---
+
+export type BoardTemplateId = "movies" | "anime" | "books" | "games" | "blank";
+
+export type BoardViewMode = "cards" | "table" | "map";
+
+export type BoardFieldType =
+  | "select"
+  | "counter"
+  | "rating"
+  | "multiselect"
+  | "date"
+  | "text"
+  | "textarea"
+  | "url";
+
+export type BoardFieldValue = string | number | string[] | null;
+
+export type BoardMapDirection = "LR" | "TB";
+
+export type BoardMapNodeType = "item" | "group" | "note";
+
+export type BoardMapEdgeType =
+  | "sequel"
+  | "prequel"
+  | "spinoff"
+  | "order"
+  | "related"
+  | "custom";
+
+export type BoardItemSortBy =
+  | "pinned_updated_desc"
+  | "updated_desc"
+  | "created_desc"
+  | "sort_order_asc"
+  | "title_asc";
+
+export type BoardAiTargetKind = "schema" | "map";
+
+export interface BoardSelectOption {
+  value: string;
+  label: string;
+  color: string;
+}
+
+export interface BoardFieldDef {
+  id: string;
+  name: string;
+  fieldType: BoardFieldType;
+  options: BoardSelectOption[];
+  isPrimaryStatus: boolean;
+  isPrimaryCounter: boolean;
+  counterUnit: string | null;
+  counterMax: number | null;
+  ratingMax: number | null;
+  placeholder: string | null;
+  showOnCard: boolean;
+  sortOrder: number;
+}
+
+export interface BoardTemplate {
+  id: BoardTemplateId;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  defaultView: BoardViewMode;
+  fields: BoardFieldDef[];
+}
+
+export interface BoardSummary {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  templateId: BoardTemplateId | null;
+  defaultView: BoardViewMode;
+  fields: BoardFieldDef[];
+  itemCount: number;
+  mapCount: number;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardMapViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface BoardMapSummary {
+  id: string;
+  boardId: string;
+  name: string;
+  description: string;
+  direction: BoardMapDirection;
+  viewport: BoardMapViewport | null;
+  nodeCount: number;
+  edgeCount: number;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardDetail extends BoardSummary {
+  maps: BoardMapSummary[];
+}
+
+export interface ListBoardsQuery {
+  q?: string;
+}
+
+export interface CreateBoardPayload {
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  templateId?: BoardTemplateId | null;
+  defaultView?: BoardViewMode;
+  fields?: BoardFieldDef[];
+}
+
+export interface UpdateBoardPayload {
+  name?: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  defaultView?: BoardViewMode;
+  fields?: BoardFieldDef[];
+  sortOrder?: number;
+}
+
+export interface ExportBoardPayload {
+  boardId: string;
+  format: ExportFormat;
+  outputPath?: string | null;
+}
+
+export interface BoardItem {
+  id: string;
+  boardId: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  coverMediaPath: string | null;
+  coverMediaAbsolutePath: string | null;
+  fieldValues: Record<string, BoardFieldValue>;
+  tags: string[];
+  linkedKnowledgeIds: string[];
+  pinned: boolean;
+  favorite: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ListBoardItemsQuery {
+  boardId: string;
+  q?: string;
+  statusValue?: string;
+  tag?: string;
+  pinned?: boolean;
+  favorite?: boolean;
+  sort?: BoardItemSortBy;
+  limit?: number;
+  offset?: number;
+}
+
+export interface BoardItemListResult {
+  items: BoardItem[];
+  total: number;
+  statusCounts: Record<string, number>;
+}
+
+export interface CreateBoardItemPayload {
+  boardId: string;
+  title: string;
+  subtitle?: string;
+  summary?: string;
+  coverMediaPath?: string | null;
+  fieldValues?: Record<string, BoardFieldValue>;
+  tags?: string[];
+  linkedKnowledgeIds?: string[];
+  pinned?: boolean;
+  favorite?: boolean;
+  sortOrder?: number;
+}
+
+export interface UpdateBoardItemPayload {
+  title?: string;
+  subtitle?: string;
+  summary?: string;
+  coverMediaPath?: string | null;
+  fieldValues?: Record<string, BoardFieldValue>;
+  tags?: string[];
+  linkedKnowledgeIds?: string[];
+  pinned?: boolean;
+  favorite?: boolean;
+  sortOrder?: number;
+}
+
+export interface PatchBoardItemFieldPayload {
+  itemId: string;
+  fieldId: string;
+  /** Direct value assignment (ignored when `counterDelta` is provided). */
+  value?: BoardFieldValue;
+  /** Atomic integer delta (e.g. +1 / -1) for `counter` fields; clamped to >= 0 (and <= counterMax if set). */
+  counterDelta?: number;
+}
+
+export interface LinkBoardItemKnowledgePayload {
+  itemId: string;
+  knowledgeItemId: string;
+  /** `true` to link, `false` to unlink. */
+  link: boolean;
+}
+
+export interface BoardMapNode {
+  id: string;
+  mapId: string;
+  nodeType: BoardMapNodeType;
+  itemId: string | null;
+  parentGroupId: string | null;
+  label: string;
+  noteText: string;
+  color: string | null;
+  x: number;
+  y: number;
+  width: number | null;
+  height: number | null;
+  zIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardMapEdge {
+  id: string;
+  mapId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  edgeType: BoardMapEdgeType;
+  label: string;
+  animated: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardMapDetail {
+  map: BoardMapSummary;
+  nodes: BoardMapNode[];
+  edges: BoardMapEdge[];
+  /** Lookup map of `itemId -> BoardItem` for every item referenced by `nodes`. */
+  itemsById: Record<string, BoardItem>;
+}
+
+export interface CreateBoardMapPayload {
+  boardId: string;
+  name: string;
+  description?: string;
+  direction?: BoardMapDirection;
+}
+
+export interface UpdateBoardMapPayload {
+  name?: string;
+  description?: string;
+  direction?: BoardMapDirection;
+  viewport?: BoardMapViewport | null;
+  sortOrder?: number;
+}
+
+export interface UpsertBoardMapNodePayload {
+  id?: string;
+  mapId: string;
+  nodeType: BoardMapNodeType;
+  itemId?: string | null;
+  parentGroupId?: string | null;
+  label?: string;
+  noteText?: string;
+  color?: string | null;
+  x: number;
+  y: number;
+  width?: number | null;
+  height?: number | null;
+  zIndex?: number;
+}
+
+export interface BoardMapNodeLayoutPatch {
+  nodeId: string;
+  x: number;
+  y: number;
+  width?: number | null;
+  height?: number | null;
+  parentGroupId?: string | null;
+  zIndex?: number;
+}
+
+export interface BatchUpdateBoardMapLayoutPayload {
+  mapId: string;
+  nodes: BoardMapNodeLayoutPatch[];
+  viewport?: BoardMapViewport | null;
+}
+
+export interface UpsertBoardMapEdgePayload {
+  id?: string;
+  mapId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  edgeType: BoardMapEdgeType;
+  label?: string;
+  animated?: boolean;
+}
+
+export interface SaveBoardMapPngPayload {
+  mapId: string;
+  /** Raw base64 or `data:image/png;base64,...` PNG image payload from frontend canvas export. */
+  pngBase64: string;
+  outputPath: string;
+}
+
+export interface SaveBoardMapPngResult {
+  writtenPath: string;
+  sizeBytes: number;
+}
+
+// --- Board AI Generation (Manual Trigger + Clipboard Bridge) ---
+
+export interface GeneratedBoardSampleItem {
+  title: string;
+  subtitle?: string;
+  summary?: string;
+  fieldValues: Record<string, BoardFieldValue>;
+  tags: string[];
+}
+
+export interface GeneratedBoardSchema {
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  defaultView: BoardViewMode;
+  fields: BoardFieldDef[];
+  sampleItems: GeneratedBoardSampleItem[];
+}
+
+export interface AiGenerateBoardSchemaRequest {
+  requestId?: string;
+  prompt: string;
+  providerId?: string;
+  model?: string;
+}
+
+export interface AiGenerateBoardSchemaOutcome {
+  requestId: string;
+  schema: GeneratedBoardSchema;
+  providerId: string;
+  providerKind: ProviderKind;
+  modelUsed: string;
+  elapsedMs: number;
+  notice: string | null;
+}
+
+export interface GeneratedBoardMapGroup {
+  tempId: string;
+  label: string;
+  color?: string | null;
+}
+
+export interface GeneratedBoardMapItemNode {
+  tempId: string;
+  /** Existing board item ID if matched, otherwise null to create/deduplicate by title on apply. */
+  existingItemId?: string | null;
+  title: string;
+  subtitle?: string;
+  summary?: string;
+  fieldValues?: Record<string, BoardFieldValue>;
+  tags?: string[];
+  groupTempId?: string | null;
+  orderIndex?: number | null;
+}
+
+export interface GeneratedBoardMapNoteNode {
+  tempId: string;
+  label: string;
+  noteText: string;
+  color?: string | null;
+  groupTempId?: string | null;
+}
+
+export interface GeneratedBoardMapEdge {
+  sourceTempId: string;
+  targetTempId: string;
+  edgeType: BoardMapEdgeType;
+  label?: string;
+}
+
+export interface GeneratedBoardMapDraft {
+  name: string;
+  description: string;
+  direction: BoardMapDirection;
+  groups: GeneratedBoardMapGroup[];
+  items: GeneratedBoardMapItemNode[];
+  notes: GeneratedBoardMapNoteNode[];
+  edges: GeneratedBoardMapEdge[];
+}
+
+export interface AiGenerateBoardMapRequest {
+  requestId?: string;
+  boardId: string;
+  prompt: string;
+  providerId?: string;
+  model?: string;
+  includeExistingItems?: boolean;
+}
+
+export interface AiGenerateBoardMapOutcome {
+  requestId: string;
+  boardId: string;
+  draft: GeneratedBoardMapDraft;
+  providerId: string;
+  providerKind: ProviderKind;
+  modelUsed: string;
+  elapsedMs: number;
+  notice: string | null;
+}
+
+export interface ClipboardBoardAiPreparePayload {
+  target: BoardAiTargetKind;
+  boardId?: string | null;
+  prompt: string;
+  copyToClipboard?: boolean;
+}
+
+export interface ClipboardBoardAiPackage {
+  target: BoardAiTargetKind;
+  promptText: string;
+  copiedToClipboard: boolean;
+  instructions: string;
+}
+
+export interface ClipboardBoardAiParsePayload {
+  target: BoardAiTargetKind;
+  boardId?: string | null;
+  rawText?: string;
+}
+
+export interface ClipboardBoardAiParseResult {
+  target: BoardAiTargetKind;
+  schema: GeneratedBoardSchema | null;
+  mapDraft: GeneratedBoardMapDraft | null;
+  notice: string | null;
+}
+
+export interface ApplyGeneratedBoardMapPayload {
+  boardId: string;
+  /** Optional target map ID; if omitted, creates a new map named `draft.name`. */
+  targetMapId?: string | null;
+  draft: GeneratedBoardMapDraft;
+  /** When `true` and `targetMapId` is given, replaces existing nodes/edges; otherwise appends cleanly. */
+  replaceExisting?: boolean;
 }

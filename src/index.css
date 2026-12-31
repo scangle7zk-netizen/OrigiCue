@@ -1,3 +1,5 @@
+@import "@xyflow/react/dist/style.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -97,4 +99,50 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: hsl(var(--muted-foreground) / 0.45);
+}
+
+/* React Flow v12 theme integration (Light & Dark) */
+.origicue-flow {
+  --xy-background-color: hsl(var(--background));
+  --xy-node-border-radius: 0.75rem;
+  --xy-edge-stroke: hsl(var(--muted-foreground) / 0.6);
+  --xy-edge-stroke-selected: hsl(var(--ring));
+  --xy-connectionline-stroke: hsl(var(--ring));
+  --xy-controls-button-background-color: hsl(var(--card));
+  --xy-controls-button-background-color-hover: hsl(var(--secondary));
+  --xy-controls-button-color: hsl(var(--foreground));
+  --xy-controls-button-border-color: hsl(var(--border));
+  --xy-minimap-background-color: hsl(var(--card));
+  --xy-minimap-mask-background-color: hsl(var(--background) / 0.72);
+}
+
+.origicue-flow .react-flow__controls {
+  border-radius: 0.5rem;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.origicue-flow .react-flow__minimap {
+  border-radius: 0.625rem;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.origicue-flow .react-flow__edge-textbg {
+  fill: hsl(var(--card));
+}
+
+.origicue-flow .react-flow__edge-text {
+  fill: hsl(var(--foreground));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.origicue-flow .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  border: 2px solid hsl(var(--card));
+  background: hsl(var(--ring));
 }

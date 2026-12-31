@@ -3,6 +3,7 @@
 //! Owned by `rust-providers`.
 
 pub mod anthropic;
+pub mod board_ai;
 pub mod cli_bridge;
 pub mod clipboard_bridge;
 pub mod gemini;
@@ -38,6 +39,9 @@ use crate::state::{AppState, CancelToken};
 
 const MAX_VIDEO_KEYFRAMES_FOR_PROVIDER: usize = 6;
 
+pub use board_ai::{
+    execute_apply_generated_board_map, execute_generate_board_map, execute_generate_board_schema,
+};
 pub use organize::{
     execute_batch_organize, execute_organize_item, execute_undo_organize,
 };

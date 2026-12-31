@@ -52,6 +52,9 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                 update_endpoint_url,
                 skipped_update_version,
                 last_update_check_at,
+                knowledge_ctrl_drag_select,
+                knowledge_shift_range_select,
+                knowledge_quick_trash_visible,
                 updated_at
              FROM app_settings
              WHERE id = 'default'",
@@ -67,6 +70,9 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                 let dropzone_int: i64 = row.get(16)?;
                 let ui_mode_raw: String = row.get(17)?;
                 let auto_check_int: i64 = row.get(18)?;
+                let ctrl_drag_int: i64 = row.get(22)?;
+                let shift_range_int: i64 = row.get(23)?;
+                let quick_trash_int: i64 = row.get(24)?;
 
                 Ok(AppSettings {
                     image_provider_id: row.get(0)?,
@@ -91,7 +97,10 @@ pub fn get_app_settings(conn: &Connection) -> AppResult<AppSettings> {
                     update_endpoint_url: row.get(19)?,
                     skipped_update_version: row.get(20)?,
                     last_update_check_at: row.get(21)?,
-                    updated_at: row.get(22)?,
+                    knowledge_ctrl_drag_select: ctrl_drag_int != 0,
+                    knowledge_shift_range_select: shift_range_int != 0,
+                    knowledge_quick_trash_visible: quick_trash_int != 0,
+                    updated_at: row.get(25)?,
                 })
             },
         )
@@ -130,8 +139,11 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             update_endpoint_url,
             skipped_update_version,
             last_update_check_at,
+            knowledge_ctrl_drag_select,
+            knowledge_shift_range_select,
+            knowledge_quick_trash_visible,
             updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
         ON CONFLICT(id) DO UPDATE SET
             image_provider_id = excluded.image_provider_id,
             image_model = excluded.image_model,
@@ -155,6 +167,9 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             update_endpoint_url = excluded.update_endpoint_url,
             skipped_update_version = excluded.skipped_update_version,
             last_update_check_at = excluded.last_update_check_at,
+            knowledge_ctrl_drag_select = excluded.knowledge_ctrl_drag_select,
+            knowledge_shift_range_select = excluded.knowledge_shift_range_select,
+            knowledge_quick_trash_visible = excluded.knowledge_quick_trash_visible,
             updated_at = excluded.updated_at",
         params![
             "default",
@@ -180,6 +195,9 @@ pub fn save_app_settings(conn: &Connection, settings: &AppSettings) -> AppResult
             updated.update_endpoint_url,
             updated.skipped_update_version,
             updated.last_update_check_at,
+            i64::from(updated.knowledge_ctrl_drag_select),
+            i64::from(updated.knowledge_shift_range_select),
+            i64::from(updated.knowledge_quick_trash_visible),
             updated.updated_at,
         ],
     )?;

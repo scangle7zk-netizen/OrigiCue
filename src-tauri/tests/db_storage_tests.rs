@@ -49,9 +49,29 @@ fn migrations_are_idempotent_and_seed_six_providers_and_starter_projects_once() 
     let schema_ver = state
         .with_db(db::current_schema_version)
         .expect("schema version");
-    assert_eq!(schema_ver, 5);
+    assert_eq!(schema_ver, 7);
 
-    // Verify ui_mode & v5 updater defaults and persistence cleanly
+    // Verify v7 demo board was seeded once and does not resurrect after deletion
+    let seeded_boards = state
+        .with_db(|conn| db::list_boards(conn, None))
+        .expect("list seeded boards");
+    assert_eq!(seeded_boards.len(), 1);
+    let demo_board_id = seeded_boards[0].id.clone();
+    state
+        .with_db(|conn| db::delete_board(conn, &demo_board_id))
+        .expect("delete demo board");
+    state
+        .with_db(db::init_database)
+        .expect("re-running init_database after demo delete");
+    let boards_after = state
+        .with_db(|conn| db::list_boards(conn, None))
+        .expect("list boards after re-init");
+    assert!(
+        boards_after.is_empty(),
+        "deleted demo board must never resurrect (custom_boards_seed_v7 guard)"
+    );
+
+    // Verify ui_mode, v5 updater, & v6 knowledge selection defaults and persistence cleanly
     let mut loaded_settings = state
         .with_db(db::get_app_settings)
         .expect("get_app_settings");
@@ -60,15 +80,24 @@ fn migrations_are_idempotent_and_seed_six_providers_and_starter_projects_once() 
     assert_eq!(loaded_settings.update_endpoint_url, None);
     assert_eq!(loaded_settings.skipped_update_version, None);
     assert_eq!(loaded_settings.last_update_check_at, None);
+    assert!(loaded_settings.knowledge_ctrl_drag_select);
+    assert!(loaded_settings.knowledge_shift_range_select);
+    assert!(!loaded_settings.knowledge_quick_trash_visible);
     loaded_settings.ui_mode = origicue_desktop_lib::models::UiMode::Minimal;
+    loaded_settings.knowledge_ctrl_drag_select = false;
+    loaded_settings.knowledge_quick_trash_visible = true;
     let saved_settings = state
         .with_db(|conn| db::save_app_settings(conn, &loaded_settings))
         .expect("save_app_settings with minimal mode");
     assert_eq!(saved_settings.ui_mode, origicue_desktop_lib::models::UiMode::Minimal);
+    assert!(!saved_settings.knowledge_ctrl_drag_select);
+    assert!(saved_settings.knowledge_quick_trash_visible);
     let reloaded_settings = state
         .with_db(db::get_app_settings)
         .expect("reload app_settings");
     assert_eq!(reloaded_settings.ui_mode, origicue_desktop_lib::models::UiMode::Minimal);
+    assert!(!reloaded_settings.knowledge_ctrl_drag_select);
+    assert!(reloaded_settings.knowledge_quick_trash_visible);
 
     // Ensure provider_configs table has NO plaintext api_key column
     let columns: Vec<String> = state

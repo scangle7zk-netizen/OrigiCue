@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use crate::error::{AppError, AppResult};
 use crate::models::{ProviderKind, ProviderModelListResult, ProviderTestResult};
 use crate::prompts::{
+    build_board_map_system_instruction, build_board_map_user_prompt,
+    build_board_schema_system_instruction, build_board_schema_user_prompt,
     build_organize_system_instruction, build_organize_user_prompt,
     build_refine_system_instruction, build_refine_user_prompt,
     build_system_instruction_with_schema, build_user_prompt_detailed,
@@ -18,9 +20,12 @@ use crate::providers::http::{
     build_http_client, map_http_status_error, normalize_base_url, read_file_as_base64,
     send_text_with_retry, DEFAULT_MAX_RETRIES,
 };
-use crate::providers::parser::{parse_organize_output, parse_reverse_output};
+use crate::providers::parser::{
+    parse_board_map_output, parse_board_schema_output, parse_organize_output, parse_reverse_output,
+};
 use crate::providers::traits::{
-    BoxFuture, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
+    BoxFuture, ProviderBoardMapInput, ProviderBoardMapOutput, ProviderBoardSchemaInput,
+    ProviderBoardSchemaOutput, ProviderCallContext, ProviderOrganizeInput, ProviderOrganizeOutput,
     ProviderRawOutput, ProviderReverseInput, ReverseProvider,
 };
 
@@ -346,6 +351,160 @@ impl ReverseProvider for AnthropicProvider {
 
             Ok(ProviderOrganizeOutput {
                 result,
+                model_used: model,
+                notice: None,
+            })
+        })
+    }
+
+    fn generate_board_schema<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardSchemaInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardSchemaOutput>> {
+        Box::pin(async move {
+            let api_key = require_api_key(ctx)?;
+            let base_url = resolve_base_url(ctx);
+            let secrets = ctx.secrets_to_redact();
+
+            let model = if input.model.trim().is_empty() {
+                ctx.config.default_model.trim().to_string()
+            } else {
+                input.model.trim().to_string()
+            };
+            if model.is_empty() {
+                return Err(AppError::validation("请先指定 Anthropic Claude 模型名称。"));
+            }
+
+            let client = build_http_client(ctx.config.timeout_sec)?;
+            let endpoint = format!("{base_url}/v1/messages");
+            let system_prompt = build_board_schema_system_instruction(true);
+            let user_text = build_board_schema_user_prompt(&input.prompt);
+
+            let body = json!({
+                "model": model,
+                "max_tokens": 4096,
+                "system": system_prompt,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{ "type": "text", "text": user_text }]
+                    }
+                ]
+            });
+
+            let resp = send_text_with_retry(
+                || {
+                    client
+                        .post(&endpoint)
+                        .header("x-api-key", api_key)
+                        .header("anthropic-version", ANTHROPIC_API_VERSION)
+                        .header("content-type", "application/json")
+                        .json(&body)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "Anthropic Claude",
+            )
+            .await?;
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "Anthropic Claude",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_anthropic_text(&resp.body, &secrets)?;
+            let schema = parse_board_schema_output(&raw_text)
+                .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardSchemaOutput {
+                schema,
+                model_used: model,
+                notice: None,
+            })
+        })
+    }
+
+    fn generate_board_map<'a>(
+        &'a self,
+        ctx: &'a ProviderCallContext,
+        input: &'a ProviderBoardMapInput,
+    ) -> BoxFuture<'a, AppResult<ProviderBoardMapOutput>> {
+        Box::pin(async move {
+            let api_key = require_api_key(ctx)?;
+            let base_url = resolve_base_url(ctx);
+            let secrets = ctx.secrets_to_redact();
+
+            let model = if input.model.trim().is_empty() {
+                ctx.config.default_model.trim().to_string()
+            } else {
+                input.model.trim().to_string()
+            };
+            if model.is_empty() {
+                return Err(AppError::validation("请先指定 Anthropic Claude 模型名称。"));
+            }
+
+            let client = build_http_client(ctx.config.timeout_sec)?;
+            let endpoint = format!("{base_url}/v1/messages");
+            let system_prompt = build_board_map_system_instruction(true);
+            let user_text = build_board_map_user_prompt(
+                &input.board,
+                &input.existing_items,
+                &input.prompt,
+            );
+
+            let body = json!({
+                "model": model,
+                "max_tokens": 4096,
+                "system": system_prompt,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{ "type": "text", "text": user_text }]
+                    }
+                ]
+            });
+
+            let resp = send_text_with_retry(
+                || {
+                    client
+                        .post(&endpoint)
+                        .header("x-api-key", api_key)
+                        .header("anthropic-version", ANTHROPIC_API_VERSION)
+                        .header("content-type", "application/json")
+                        .json(&body)
+                },
+                &ctx.cancel,
+                DEFAULT_MAX_RETRIES,
+                &secrets,
+                "Anthropic Claude",
+            )
+            .await?;
+
+            if !resp.status.is_success() {
+                return Err(map_http_status_error(
+                    resp.status,
+                    &resp.body,
+                    "Anthropic Claude",
+                    &secrets,
+                ));
+            }
+
+            let raw_text = extract_anthropic_text(&resp.body, &secrets)?;
+            let draft = parse_board_map_output(
+                &raw_text,
+                &input.existing_items,
+                &input.board.summary.fields,
+            )
+            .map_err(|err| err.with_redacted_secrets(&secrets))?;
+
+            Ok(ProviderBoardMapOutput {
+                draft,
                 model_used: model,
                 notice: None,
             })

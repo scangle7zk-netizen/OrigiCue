@@ -931,17 +931,37 @@ pub fn update_knowledge_item(
     get_knowledge_item(conn, state, &existing.id)
 }
 
-/// Deletes a single knowledge item (cascades media/tags and FTS5 delete trigger).
+/// Deletes a single knowledge item (cascades media/tags, FTS5 delete trigger, and cleans up
+/// stale references in `custom_board_items.linked_knowledge_ids_json` without deleting board items).
 pub fn delete_knowledge_item(conn: &Connection, id: &str) -> AppResult<()> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return Err(AppError::validation("知识库条目 ID 不能为空。"));
     }
-    let affected = conn.execute("DELETE FROM knowledge_items WHERE id = ?1", params![trimmed])?;
-    if affected == 0 {
-        return Err(AppError::not_found("未找到指定的知识库条目，可能已被删除。"));
+
+    conn.execute_batch("SAVEPOINT origicue_del_ki;")?;
+    let tx_res = (|| -> AppResult<()> {
+        let affected =
+            conn.execute("DELETE FROM knowledge_items WHERE id = ?1", params![trimmed])?;
+        if affected == 0 {
+            return Err(AppError::not_found("未找到指定的知识库条目，可能已被删除。"));
+        }
+        super::boards_repo::unlink_deleted_knowledge_ids(conn, &[trimmed.to_string()])?;
+        Ok(())
+    })();
+
+    match tx_res {
+        Ok(()) => {
+            conn.execute_batch("RELEASE SAVEPOINT origicue_del_ki;")?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT origicue_del_ki; RELEASE SAVEPOINT origicue_del_ki;",
+            );
+            Err(err)
+        }
     }
-    Ok(())
 }
 
 /// Applies batch status/category/tag mutations or batch deletion to selected knowledge items.
@@ -983,6 +1003,7 @@ pub fn batch_update_knowledge_items(
         let mut affected_count: u32 = 0;
 
         if payload.delete == Some(true) {
+            let mut deleted_ids = Vec::new();
             for item_id in &ids {
                 let deleted = conn.execute(
                     "DELETE FROM knowledge_items WHERE id = ?1",
@@ -990,8 +1011,10 @@ pub fn batch_update_knowledge_items(
                 )?;
                 if deleted > 0 {
                     affected_count += 1;
+                    deleted_ids.push(item_id.clone());
                 }
             }
+            super::boards_repo::unlink_deleted_knowledge_ids(conn, &deleted_ids)?;
             return Ok(affected_count);
         }
 
